@@ -20,3 +20,8 @@ tide_dpop_auth.html text eol=lf
 *.yaml text eol=lf
 *.yml  text eol=lf
 *.mjs  text eol=lf
+
+# The Asgard scaffold (.cs, .csproj, .gitignore, .js, ...) is emitted verbatim by
+# tide_asgard_scaffold and the gate matches it with \n-exact regexes. Pin the whole
+# folder to LF, path-scoped so vendored CRLF under sources/ stays untouched.
+reference-apps/_asgard-scaffold/** text eol=lf

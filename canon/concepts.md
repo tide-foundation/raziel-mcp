@@ -652,7 +652,8 @@ const signedBytes = policy.toBytes(); // NOW has VVK signature
 - **`@tideorg/js`** — Exports `Models` (`Policy`, `BaseTideRequest`, `ExecutionType`, `ApprovalType`) and `Contracts` (`GenericResourceAccessThresholdRoleContract`). **This is the preferred import source for Models and Contracts.**
 - **`heimdall-tide`** — Exports `PolicySignRequest`. Use `PolicySignRequest.New(policy)` to construct policy signing requests. **This is the preferred import source for PolicySignRequest.**
 - **`@tidecloak/js`** — Core TideCloak JS SDK. Exports `IAMService`, `TideCloak` (for DPoP). Re-exports `Models` from `@tideorg/js` and `PolicySignRequest` from `heimdall-tide`, but the re-exports may be incomplete. Prefer importing from the source packages directly.
-- **`asgard-tide`** — Vendor validation library.
+- **`asgard-tide`** — TypeScript package from the asgard repo: Forseti contract base classes and `BasicCustomRequest`.
+- **Asgard (.NET)** — `Tide.Asgard.AspNetCore.*` server SDK: EdDSA validation with mandatory token binding (DPoP for browsers, mTLS certificate for backends), mTLS resource identity, user-approved delegation, token exchange, backend → backend calls for the user, policy-governed locking. Requires IGA. Branch-only today (GAP-075); see `playbooks/protect-aspnet-core-asgard.md`.
 
 **Package-boundary rule**: `@tidecloak/nextjs` is the Next.js-facing auth/provider/hooks layer. It does NOT export policy/model helpers (`Models`, `PolicySignRequest`, `BaseTideRequest`, `ApprovalType`, `ExecutionType`). When those helpers are needed, import `Models` from `@tideorg/js` and `PolicySignRequest` from `heimdall-tide`. Importing them from `@tidecloak/nextjs` produces `undefined` at runtime, causing destructuring failures like `Cannot destructure property 'Policy' of 'Models' as it is undefined`.
 

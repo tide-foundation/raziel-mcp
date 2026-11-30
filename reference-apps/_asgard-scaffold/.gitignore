@@ -1,0 +1,5 @@
+# IDE/dotnet/npm restore output next to the scaffold sources - never ship it
+bin/
+obj/
+node_modules/
+wwwroot/

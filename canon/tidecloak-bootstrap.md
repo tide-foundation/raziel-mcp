@@ -127,6 +127,21 @@ any claim differs from the attested value (`token claim 'aud' does not match att
 attestation is not a formality. Declaring role mappers inline is likewise fine. **What is
 never fine is naming a `tide-*` provider type.** AP-80.
 
+**Adding the `groups` mapper to an EXISTING client under IGA can lock everyone out of it.** On
+TideCloak built from tidecloak-iga-extensions `main-asgard-merge` (up to `6cae16b`), the
+group-membership mapper changes its cached config at token time. The attested unit then no longer
+matches what the ORKs signed, and every sign-in to that client fails with `Attested unit signature
+validation failed`. The fix is iga-extensions `064731c` on `origin/main` (PR #139), not yet on
+`main-asgard-merge`. VERIFIED (iga-extensions owner's source read).
+- The realm template before IGA (the adopt path measured above), or the client-create change
+  request, was safe on the 2026-10-15 build. On iga-extensions `6cae16b` (2026-10-22) a client created
+  with the mapper before IGA still locked out (MEASURED). Check the build has `064731c`.
+- The admin console's "Add an app" designer (idp-extensions `main-asgard-merge`) adds a `groups`
+  mapper to every existing client, so on such a build it triggers the lockout.
+- Recovery: remove the mapper with a `REMOVE_PROTOCOL_MAPPER` change request (MEASURED locally
+  2026-10-14).
+- See T-28 and AP-92.
+
 **Always use `tideorg/tidecloak-dev:latest`.** It is the only image the pack supports.
 
 **What this image is — corrected 2026-10-07 from the image source** (`tidecloak-override`, `quarkus/container/Dockerfile-dev`, confirmed independently from the `tidecloak` tree):
@@ -452,6 +467,39 @@ curl -X POST "$TIDECLOAK_URL/admin/realms/$REALM_NAME/authentication/register-re
 
 Without this, invite links redirect to VERIFY_PROFILE or the default login flow instead of Tide account linking. VERIFIED (session-001).
 
+### Browser (public) client settings: exact redirect URIs and PKCE S256
+
+Every browser client the pack creates (realm templates, `deploy-tidecloak-docker`, the Asgard realm
+script) is set like this:
+
+| Setting | Value | Why |
+|---|---|---|
+| `publicClient` | `true` | A browser cannot keep a secret |
+| `redirectUris` | exactly `<origin>/auth/redirect` and `<origin>/silent-check-sso.html` | The SDKs send logins and logouts to `/auth/redirect` and silent SSO to `/silent-check-sso.html`. A wildcard (`<origin>/*`) lets any page on the origin receive an authorization code (AP-94) |
+| `webOrigins` | exactly `<origin>` | CORS for the token endpoint, nothing wider |
+| `attributes."pkce.code.challenge.method"` | `S256` | A stolen code is useless without the verifier. The SDK sends S256 by default |
+| `post.logout.redirect.uris` | unset (`+` = the redirect URIs) or exactly `<origin>/auth/redirect` | Logout returns to `/auth/redirect` |
+
+Evidence, VERIFIED from source:
+- tidecloak-js 0.14.17 (the version the templates pin): `src/IAMService.js:1004` and `:1250`
+  (`redirectUri` default `${origin}/auth/redirect` for `doLogin` and `doLogout`),
+  `src/utils/initOptions.js:74` (`pkceMethod: "S256"` always), `lib/tidecloak.js:125`
+  (`pkceMethod = 'S256'`).
+- tidecloak-js `main-asgard-merge` `fd6c41f` (the Asgard scaffold): `src/IAMService.js:163-164`
+  (`silentCheckSsoRedirectUri` `${origin}/silent-check-sso.html`, `pkceMethod: 'S256'`),
+  `lib/tidecloak.js:97`. On that branch the login redirect defaults to the current page, so the scaffold
+  passes `redirectUri: ${origin}/auth/redirect` to `IAMService.init` and serves `index.html` there.
+
+Each origin (dev, staging, prod, a tunnel) adds its own pair of exact URIs. Plan all of them before
+the multiAdmin flip: changing them afterwards needs an enclave approval (AP-89).
+
+**Verification:** read the client back (`GET /admin/realms/{realm}/clients?clientId=<id>`). Expect
+exactly the two URIs, no `*`, and `pkce.code.challenge.method` = `S256`. A login with any other
+`redirect_uri` must fail with `Invalid parameter: redirect_uri`.
+
+**Anti-pattern:** "fixing" an `Invalid redirect_uri` error by adding `<origin>/*`. Add the exact URI
+the SDK sent (AP-94).
+
 ### Invite links require the `tideInvitable` user attribute
 
 ## The invite link is your only human checkpoint — use it (AP-87)
@@ -603,7 +651,8 @@ Without this step, the Tide enclave rejects all signing/encryption requests from
 ### Path-Based vs Subdomain Tenant Routing
 
 If using path-based routing (`myapp.com/t/<tenant>/`) instead of subdomains (`tenant.myapp.com`):
-- Set redirect URIs on the **root domain** (`https://myapp.com/*`), not per-tenant subdomains
+- Set redirect URIs on the **root domain**, not per-tenant subdomains, and exactly:
+  `https://myapp.com/auth/redirect` and `https://myapp.com/silent-check-sso.html` (no `/*`, AP-94)
 - `CustomAdminUIDomain` must be the root domain (`https://myapp.com`)
 - The `client-origin-auth` key will reference the root domain
 

@@ -1,0 +1,84 @@
+# ASP.NET Locked User Data — Scenario Manifest
+
+id: aspnet-locked-user-data
+title: ASP.NET Backend Locking User Data Under A Policy
+category: server-encryption
+description: An ASP.NET Core backend encrypts ("locks") user data before storing it, and decrypts ("unlocks") it for callers the policy allows, under a Forseti policy the ORKs enforce; every unlock needs the ORK threshold (Asgard Lock/Unlock)
+
+frameworks:
+  - aspnet
+
+core_patterns:
+  - asgard
+  - aspnet
+  - dotnet
+  - lock
+  - policy-encryption
+  - forseti
+  - delegation
+  - doken
+  - mtls
+  - dpop
+  - iga
+
+match_keywords:
+  - asp.net encrypt
+  - aspnet encrypt
+  - .net encrypt
+  - c# encrypt
+  - asgard lock
+  - lock user data
+  - lock data
+  - server-side encryption
+  - backend encrypts
+  - encrypt on the server
+  - encrypt before storing
+  - encrypt before saving
+  - encrypt fields in the database
+  - field-level encryption
+  - encrypt sensitive fields
+  - encrypt medical notes
+  - policy encryption
+  - policy-enabled encryption
+  - backend never holds the key
+  - encrypts
+  - before storing
+  - before we store
+  - in the database
+  - ciphertext
+  - medical notes
+
+bootstrap_required: true
+requires_admin_preapproval: true
+requires_iga: true
+requires_e2ee: false
+signing_mode: policy-governed
+
+default_roles:
+  - _tide_enabled
+
+policy_roles:
+  - <app>-admin
+  - <app>-user
+
+default_playbooks:
+  - start-tidecloak-dev
+  - bootstrap-realm-from-template
+  - initialize-admin-and-link-account
+  - protect-aspnet-core-asgard
+  - deploy-forseti-policy
+
+scaffold_tool: tide_asgard_scaffold (features ["lock"], add "delegation" if the backend must also act for the user)
+reference_example: sources/asgard-sdk/aspnet/Tide.Asgard.AspNetCore/Examples/LockingUserDataWithTide
+
+discriminating_question: Does the SERVER encrypt the data (the backend receives plaintext and stores only ciphertext), or does the user's BROWSER encrypt it? Browser-side → setup-forseti-e2ee / organisation-password-manager. Server-side on ASP.NET → this scenario. Who may read it back? That decides the contract (per-tag roles → SimpleTagBasedDecryption:1; a named user, group or role per record → RelationshipAttestation:1) and the server-side role check on the unlock endpoint.
+valid_only_when: The backend is ASP.NET Core and the caller is a browser on tidecloak-js (every lock and unlock starts from a user's Tide-secured delegation; no unattended jobs).
+
+notes: Asgard Lock encrypts locally (random AES key wrapped to the realm key by ElGamal) and the ORKs threshold-sign a proof binding the tags and policy; the ORKs never see plaintext. Unlock (asgard >= 4f41371, ORK client >= 70e0c77f) returns partial decryptions from the ORKs; the backend combines them and decrypts locally, so return plaintext only to the authorized caller. IMPLICIT policies only; the policy needs UseForEncyption() and UseForDecryption(). Branch-only availability (GAP-075). Policy ids are global across realms and TideCloak lets any user file one (GAP-076/AP-91) — admin-only deployment endpoint, namespaced id.
+
+# The ORK's built-in RelationshipAttestation contract - see scenario.md
+builtin_contract:
+  id: "RelationshipAttestation:1"
+  alternative_to: "SimpleTagBasedDecryption:1"
+  covers: Asgard Lock() for a User, Group or Role subject on one record (one tag = assignmentId)
+  availability: ORK main (VERIFIED from source c69fc4f6, 2026-10-16)

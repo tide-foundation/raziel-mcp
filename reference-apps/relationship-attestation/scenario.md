@@ -195,7 +195,9 @@ and remove members from the group. Tell the user which guarantee they get.
 3. The `tideUserKey` and `vuid` mappers on the client, so the credential carries the user's key
 3a. For `Group` subjects: the **`groups`** mapper on the client — shipped in the pack's realm
     templates (claim name `groups`, access token, full path on), so it is attested when IGA is
-    enabled. `subjectId` is the full path, e.g. `/clinic-a/nurses`
+    enabled. `subjectId` is the full path, e.g. `/clinic-a/nurses`. Never add it to an **existing**
+    client under IGA on iga-extensions `main-asgard-merge` ≤ `6cae16b`: that locks every user out of the
+    client (T-28, AP-92)
 4. Each user has signed in once (no Tide account, no key to name in a policy)
 5. A table of signed policies keyed by user and record
 6. A network that has the contract (see Status)

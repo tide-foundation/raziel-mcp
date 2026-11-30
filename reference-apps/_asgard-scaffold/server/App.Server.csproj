@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- wwwroot is the client project's build output: rebuilt and published through that project -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);wwwroot\**;.tide-identity\**</DefaultItemExcludes>
+    <!-- Asgard is consumed from source: NuGet 0.1.0 is the OLD API (GAP-075). Override with
+         `dotnet build -p:AsgardRoot=/path/to/asgard`. Its projects also need the ORK repo at
+         ../../../../project/ork relative to them. -->
+    <AsgardRoot Condition="'$(AsgardRoot)' == ''">__ASGARD_ROOT__</AsgardRoot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- the DPoP relay page, served by Program.cs; byte-exact copy, never edit (the enclave pins its hash) -->
+    <None Include="tide_dpop_auth.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- brings in Tide.Asgard.Core with it (asgard >= 12a4591: DPoP is part of this project; there is no separate DPoP project) -->
+    <ProjectReference Include="$(AsgardRoot)/aspnet/Tide.Asgard.AspNetCore/Tide.Asgard.AspNetCore/Tide.Asgard.AspNetCore.Authentication.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- the frontend: building this project builds it too, into wwwroot/ -->
+    <ProjectReference Include="__CLIENT_ESPROJ__">
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+  </ItemGroup>
+
+</Project>

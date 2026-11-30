@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>__APP_TITLE__</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { font: 15px/1.5 system-ui, sans-serif; max-width: 720px; margin: 48px auto; padding: 0 16px; }
+      h1 { font-size: 20px; margin: 0; }
+      section { margin-top: 24px; }
+      #status { color: GrayText; margin: 4px 0 0; }
+      form { display: flex; gap: 8px; }
+      input { flex: 1; }
+      input, button { font: inherit; padding: 4px 12px; }
+      pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border-radius: 6px;
+            background: color-mix(in srgb, currentColor 8%, transparent); }
+    </style>
+  </head>
+  <body>
+    <h1>__APP_TITLE__</h1>
+    <p id="status">Logging in...</p>
+    <section>
+      <button id="me" disabled>Who am I (GET /api/me)</button>
+<!-- [delegation] -->
+      <button id="delegated" disabled>Backend acts for me (GET /api/delegated/users)</button>
+<!-- [/delegation] -->
+    </section>
+<!-- [lock] -->
+    <section>
+      <form id="lock">
+        <input id="text" placeholder="Something to lock" required>
+        <button disabled>Lock</button>
+      </form>
+      <form id="unlock">
+        <input id="cipher" placeholder="Cipher (base64) - filled in after Lock" required>
+        <button disabled>Unlock</button>
+      </form>
+      <p><button id="deploy" disabled>Admin: deploy lock policy</button></p>
+    </section>
+<!-- [/lock] -->
+    <pre id="out" hidden></pre>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

@@ -35,6 +35,11 @@ compile or deploy**: the contract is built into the ORK.
    **full path**, e.g. `/clinic-a/nurses`. On a realm that did not come from a pack template, adding
    it now is a governed change request: approve it before relying on `Group` policies. Without the
    claim, every `Group` policy is refused with `'…' group not found in doken.`
+   **Lockout warning:** on TideCloak built from iga-extensions `main-asgard-merge` (up to `6cae16b`),
+   adding the `groups` mapper to an **existing** client while IGA is on locks every user out of that
+   client (`Attested unit signature validation failed` on every ORK). Fixed by iga-extensions `064731c`
+   (`origin/main`). On an affected build, put the mapper in the client-create request, or add it before
+   IGA. Recovery: a `REMOVE_PROTOCOL_MAPPER` change request. T-28, AP-92.
 5. The **realm** roles `_tide_encryptor` and `_tide_decryptor` ship in the pack's realm templates
    (declared before IGA, so the enable-IGA adopt-scan attests them; INFERRED from the measured
    `groups` mapper behaviour). On a realm made another way, create them. The names are fixed by the

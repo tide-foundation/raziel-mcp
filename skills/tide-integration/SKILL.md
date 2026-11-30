@@ -21,7 +21,7 @@ Wire the Tide SDK into the application. Own SDK installation, provider setup, co
 | CSP (`frame-src '*'`) in `next.config` headers | — |
 | Webpack workarounds (`strictExportPresence`, `@tidecloak/react` ESM alias) | — |
 | Retrofit into existing apps | — |
-| ASP.NET Core (.NET 10) backend via `Tide.Asgard.AspNetCore` SDK | Follow [playbooks/protect-aspnet-core-asgard.md](../../playbooks/protect-aspnet-core-asgard.md). Out of scope for the Next.js/React/Vanilla priority — do not invent OIDC wiring; route to that playbook. |
+| ASP.NET Core (.NET 10) backend via `Tide.Asgard.AspNetCore` SDK | Call the MCP tool `tide_asgard_scaffold` (finished realm script with clients + audience mapper, server, frontend) and follow [playbooks/protect-aspnet-core-asgard.md](../../playbooks/protect-aspnet-core-asgard.md). Scenarios: `aspnet-delegated-backend`, `aspnet-locked-user-data`. Targets asgard `main` `a77fd5a` (or NuGet 0.1.1) with tidecloak-js `>= fd6c41f`; lock and unlock; always `AddAsgard(...).RequireTokenBinding(...)` (never without it). Do not invent OIDC wiring. |
 | Route/API protection | `tide-route-and-api-protection` |
 | Roles, RBAC, encryption | `tide-rbac-and-e2ee` |
 | TideCloak bootstrap, realm, licensing | `tide-setup` |

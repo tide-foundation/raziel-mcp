@@ -1,0 +1,85 @@
+{
+  "schema": "number",
+  "generated_at": "string",
+  "pack_version": "string",
+  "ttl_seconds": "number",
+  "repo": {
+    "status": "string",
+    "provenance": "string",
+    "framework": "string",
+    "next_major": "null",
+    "router": "string",
+    "interception_file": "null",
+    "tide_sdk": "null",
+    "provider_wired": "null",
+    "adapter_json": {
+      "path": "string",
+      "realm": "string",
+      "auth_server_url": "string",
+      "resource": "string",
+      "has_jwk": "boolean",
+      "has_vendor_id": "boolean",
+      "has_home_ork_url": "boolean"
+    },
+    "existing_auth": [],
+    "jwt_verifier": [],
+    "eddsa_capable": "null",
+    "alg_pins": [],
+    "remote_jwks": [],
+    "headless_surfaces": [],
+    "protected_routes": [],
+    "git": "null"
+  },
+  "skycloak": {
+    "status": "string",
+    "provenance": "string",
+    "clusters": []
+  },
+  "realms": {
+    "status": "string",
+    "provenance": "string",
+    "url": "string",
+    "realms": [
+      {
+        "realm": "string",
+        "client": {
+          "clientId": "string",
+          "redirect_uris": [
+            "string"
+          ],
+          "web_origins": [
+            "string"
+          ]
+        },
+        "default_signature_algorithm": "string",
+        "is_tide": "boolean",
+        "tidecloak_vendor_surface": "boolean",
+        "pending_crs": "number",
+        "tide_idp_present": "boolean",
+        "tide_roles": [
+          "string"
+        ],
+        "encryption_model": "string",
+        "admin_mode": "string",
+        "admin_mode_provenance": "string"
+      }
+    ]
+  },
+  "binding": {
+    "status": "string",
+    "provenance": "string",
+    "realm": "string",
+    "auth_server_url": "string",
+    "client": "string",
+    "binding_status": "string",
+    "drift": [
+      "string"
+    ]
+  },
+  "one_way_doors_crossed": [
+    "string"
+  ],
+  "cannot_see": [
+    "string"
+  ]
+}

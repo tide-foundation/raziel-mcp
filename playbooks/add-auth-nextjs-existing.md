@@ -542,12 +542,16 @@ const nextConfig = {
 In TideCloak Admin Console:
 
 1. Clients → {your-client} → Settings
-2. **Valid Redirect URIs**: Add all app URLs
+2. **Valid Redirect URIs**: the EXACT callback and silent-SSO pages of every app origin. No `/*`
+   (AP-94).
    ```
-   http://localhost:3000/*
-   https://app.example.com/*
+   http://localhost:3000/auth/redirect
+   http://localhost:3000/silent-check-sso.html
+   https://app.example.com/auth/redirect
+   https://app.example.com/silent-check-sso.html
    ```
-3. **Valid Post Logout Redirect URIs**: Same as above
+3. **Valid Post Logout Redirect URIs**: `+` (same as above; the SDK logs out to `/auth/redirect`)
+   **PKCE**: set "Proof Key for Code Exchange Code Challenge Method" to `S256`.
 4. **Web Origins**: Add for CORS
    ```
    http://localhost:3000

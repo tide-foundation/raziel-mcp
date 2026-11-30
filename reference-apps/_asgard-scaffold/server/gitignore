@@ -1,0 +1,7 @@
+# Asgard backend identity - private keys and certificate. Never commit; keep on persistent storage.
+.tide-identity/
+# Backend adapter config - holds a LIVE enrollment_token
+appsettings.Tide.json
+bin/
+obj/
+wwwroot/

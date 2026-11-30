@@ -498,7 +498,19 @@ function builtinContractLine(scenario: string): string | null {
 
 // Negative signals: if the situation contains these words and the scenario
 // is not the right match, suppress the score.
-const SCENARIO_NEGATIVE_SIGNALS: Record<string, string[]> = {
+// A value that is a list of LISTS means every group must have a hit (AND of ORs).
+const SCENARIO_NEGATIVE_SIGNALS: Record<string, string[] | string[][]> = {
+  // The Asgard scenarios are .NET-only. Without a .NET signal, "encrypt user data" or "token exchange"
+  // must keep routing to the browser-side E2EE scenarios and the Node playbooks. Plain ".NET login"
+  // is the playbook, not a scenario: each also needs its own capability signal.
+  "aspnet-delegated-backend": [
+    [".net", "asp.net", "aspnet", "c#", "csharp", "dotnet", "asgard", "kestrel", "blazor"],
+    ["behalf", "delegat", "token exchange", "downstream", "as the user", "acts for", "act for", "impersonat", "service to service", "agent"],
+  ],
+  "aspnet-locked-user-data": [
+    [".net", "asp.net", "aspnet", "c#", "csharp", "dotnet", "asgard", "kestrel", "blazor"],
+    ["encrypt", "lock", "cipher", "at rest", "sensitive field", "never read", "can't read", "cannot read"],
+  ],
   "policy-governed-signing": ["ssh", "sign", "signing", "document", "transaction", "certificate"],
   "git-pr-signing-service": ["git", "commit", "merge", "pr", "pull request", "verified", "github"],
   // Requires a provenance/attestation signal. Without one, a bare "signing" request should fall to
@@ -578,8 +590,10 @@ function scoreScenarioMatch(scenario: string, situation: string) {
 
   const requiredSignals = SCENARIO_NEGATIVE_SIGNALS[scenario];
   if (requiredSignals && score > 0) {
-    const hasAnySignal = requiredSignals.some((sig) => hasSignal(lower, sig));
-    if (!hasAnySignal) {
+    const groups: string[][] = Array.isArray(requiredSignals[0])
+      ? (requiredSignals as string[][])
+      : [requiredSignals as string[]];
+    if (!groups.every((group) => group.some((sig) => hasSignal(lower, sig)))) {
       score = 0;
     }
   }
@@ -599,11 +613,12 @@ const ALL_PLAYBOOK_FILES = listMarkdownFiles("playbooks");
 const PROMPT_FILES = listMarkdownFiles("prompts");
 const ADAPTER_FILES = listMarkdownFiles("adapters");
 const SKILL_DIRS = listDirectories("skills");
-const REFERENCE_APP_DIRS = listDirectories("reference-apps");
+// A leading "_" marks shared assets (e.g. _asgard-scaffold), not a scenario.
+const REFERENCE_APP_DIRS = listDirectories("reference-apps").filter((d) => !d.startsWith("_"));
 
 // Single source of truth for the version inside this file. Kept in sync with
 // mcp-server/package.json / plugin.json / marketplace.json by a content gate.
-const VERSION = "1.9.34";
+const VERSION = "1.9.35";
 
 // Prepended to every bootstrap-shaped tool response. It sits ABOVE the document, because inside the
 // document it gets read as background and skipped: five successive builds ended with the agent
@@ -1255,7 +1270,7 @@ export function createServer(opts: ServerOptions = {}): McpServer {
         { keywords: ["new", "fresh", "from scratch", "add login", "add auth", "add authentication", "getting started", "get started", "scaffold", "greenfield", "login", "log in", "sign in", "sign-in", "authentication"], name: "add-auth-nextjs-fresh", reason: "New app needs Tide auth from scratch" },
         { keywords: ["migrate", "migrating", "migration", "move from", "moving from", "move to", "switch from", "switching from", "replace", "replacing", "auth0", "nextauth", "next-auth", "okta", "cognito", "clerk", "firebase", "supabase", "passport", "keycloak"], name: "migrate-from-existing-auth", reason: "Plan the move off the current auth system" },
         { keywords: ["existing", "retrofit", "already has", "already uses", "migrate", "migrating", "migration", "auth0", "nextauth", "next-auth", "okta", "cognito", "clerk"], name: "add-auth-nextjs-existing", reason: "Existing app needs Tide added" },
-        { keywords: [".net", "asp.net", "aspnet", "dotnet", "c#", "csharp", "asgard"], name: "protect-aspnet-core-asgard", reason: "Server-side protection for an ASP.NET Core API" },
+        { keywords: [".net", "asp.net", "aspnet", "dotnet", "c#", "csharp", "asgard"], name: "protect-aspnet-core-asgard", reason: "ASP.NET Core backend via Asgard — call tide_asgard_scaffold for the finished realm script, server and frontend. Server-side protection for an ASP.NET Core API" },
         { keywords: ["route", "page guard", "redirect", "protect page", "protected page"], name: "protect-routes-nextjs", reason: "Client-side route protection (UI gating)" },
         { keywords: ["api", "endpoint", "server", "server-side", "protect api", "backend"], name: "protect-api-nextjs", reason: "Server-side API protection" },
         { keywords: ["jwt", "dpop", "verify", "verifies", "verification", "token"], name: "verify-jwt-server-side", reason: "Complete JWT + DPoP verification" },
@@ -1314,8 +1329,10 @@ export function createServer(opts: ServerOptions = {}): McpServer {
       const dotnet = hit.some((r) => r.name === "protect-aspnet-core-asgard");
       // "add login to our existing app" is the existing-app playbook, not both.
       const existing = hit.some((r) => r.name === "add-auth-nextjs-existing");
+      // A .NET request gets no Next.js-specific playbooks; framework-neutral ones (verify-jwt) stay.
+      const NEXTJS_ONLY = ["protect-api-nextjs", "add-auth-nextjs-fresh", "add-auth-nextjs-existing", "protect-routes-nextjs", "add-rbac-nextjs"];
       const matches = hit.filter(
-        (r) => !(dotnet && r.name === "protect-api-nextjs") && !(existing && r.name === "add-auth-nextjs-fresh"),
+        (r) => !(dotnet && NEXTJS_ONLY.includes(r.name)) && !(existing && r.name === "add-auth-nextjs-fresh"),
       );
 
       if (matches.length === 0) {
@@ -1514,6 +1531,8 @@ export function createServer(opts: ServerOptions = {}): McpServer {
         "templates/nextjs-e2ee-vault/public/tide_dpop_auth.html",
         "templates/react-vite-internal-dashboard/public/tide_dpop_auth.html",
         "templates/vanilla-js-secure-form/public/tide_dpop_auth.html",
+        // Last resort: the Asgard scaffold ships its own byte-identical copy.
+        "reference-apps/_asgard-scaffold/server/tide_dpop_auth.html",
       ];
       let content: string | null = null;
       let sourcePath: string | null = null;
@@ -2207,6 +2226,322 @@ export function createServer(opts: ServerOptions = {}): McpServer {
           "or anything about a backend that lives in another repository.",
         ].join("\n"),
       );
+    },
+  );
+
+  // 15c. Discovery — WHERE DOES THIS USER STAND?
+  //
+  // This tool does NOT do the discovery. It cannot, and the reason is structural:
+  //   - the hosted server is stateless by construction (a new McpServer per POST, closed on
+  //     response), so there is nowhere to hold state;
+  //   - it runs remotely, so it has no filesystem path to the user's repo and no network path to
+  //     their localhost:8080;
+  //   - and credentials must never become tool arguments (AP-41 / AP-HOST-3) — an API key passed
+  //     here travels to a hosted server and lands in the agent transcript.
+  // So it returns the COMMAND and the CONTRACT. The script runs on the user's machine with the
+  // user's environment, exactly like check-tidify.sh and brand-tidecloak.sh. Same idiom.
+  server.registerTool(
+    "tide_discover",
+    {
+      description:
+        "FIND OUT WHERE THE USER ACTUALLY STANDS before planning anything — which clusters and realms already exist, whether this repo is already bound to one, which one-way doors have already been crossed, and whether the app's redirect URI is registered. Returns a ready-to-run command that writes .tide/state.json, plus how to read it. RUN THE COMMAND; do not just describe it. Then pass the resulting JSON to tide_plan. CALL THIS FIRST whenever a TideCloak server may already exist — 'add a realm', 'we already have TideCloak', 'add auth to this app', 'set up another environment', or any request where creating fresh infrastructure would be wrong. Never assume a missing fact means a missing cluster.",
+      inputSchema: {
+        project_dir: z.string().optional().describe("Project to scan. Default: the current directory."),
+        include_live: z
+          .boolean()
+          .optional()
+          .describe("Probe the live server too (default true). False = repo facts only."),
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+      },
+    },
+    async ({ project_dir, include_live }) => {
+      const readme = (() => {
+        const full = join(PACK_ROOT, "templates", "discovery", "README.md");
+        return existsSync(full) ? readFileSync(full, "utf-8") : null;
+      })();
+      if (!readme) {
+        return errorResponse("Discovery assets missing. Expected templates/discovery/README.md.");
+      }
+      const dir = project_dir ?? ".";
+      const live = include_live === false ? " --no-live" : "";
+      const cmd = `templates/discovery/tide-discover.sh ${dir}${live}`;
+
+      return textResponse(
+        [
+          "# Discover the current state — run this, do not describe it",
+          "",
+          "```bash",
+          cmd,
+          "```",
+          "",
+          "Writes `.tide/state.json`. Needs `jq`. Then read that file and pass it to `tide_plan`.",
+          "",
+          "## Read the STATUS fields, not the exit code",
+          "",
+          "Exit is 0 whenever the scan completes. A partial scan is a normal, useful result.",
+          "Every section carries `status` and `provenance`:",
+          "",
+          "| status | means |",
+          "|---|---|",
+          "| `ok` | probed successfully |",
+          "| `skipped_no_credential` | no credential in the environment for this section |",
+          "| `unreachable` | could not reach the server |",
+          "| `forbidden` | credential rejected — revoked or under-scoped |",
+          "",
+          "`provenance` is `repo` | `live` | `assumed`. **Never merge the three.** That is what stops",
+          "a stale live fact being read as a repo fact.",
+          "",
+          "## ⛔ UNREACHABLE IS NOT ABSENT",
+          "",
+          "An empty `clusters` array with `status: unreachable` does **not** mean the user has no",
+          "cluster. Treating it that way produces a plan that recreates infrastructure they already",
+          "have — the exact failure this tool exists to prevent. (Same error class the provisioning",
+          "playbook calls out for API keys: a connection failure is not a dead key.)",
+          "",
+          "## Facts that gate a one-way door",
+          "",
+          "- `one_way_doors_crossed` — scoped to the realm THIS repo is bound to, not every realm",
+          "  on the server. `multi_admin` means no change request is approvable from a script any",
+          "  more (`409 MULTIADMIN_REQUIRES_APPROVAL_ENCLAVE`); schedule every governed write before it.",
+          "- `binding.drift` — a missing redirect URI here is still a scripted write. After the",
+          "  multiAdmin flip it is a manual enclave approval in the admin console.",
+          "- `realms[].admin_mode` — **INFERRED, not measured.** Treat `unknown` as `multiAdmin`.",
+          "  Guessing `firstAdmin` wrongly costs a 409 loop against a door that cannot be reopened;",
+          "  guessing the other way costs one question.",
+          "- `realms[].encryption_model` — self-encryption is permanently user-bound and cannot be",
+          "  upgraded to shared later. The SDK call path is fundamentally different.",
+          "",
+          "## Do not ask the user what this already answers",
+          "",
+          "Discovery answers which clusters and realms exist, what app is here, and how Tide is",
+          "wired. The only things left to ask are **what they are building** and **how they want",
+          "Tide incorporated**. An interview that reads facts back to the user is the thing users",
+          "abandon.",
+          "",
+          "## Read `cannot_see` before you conclude anything",
+          "",
+          "It is not decoration. The most likely tidify blocker — a gateway, an ingress JWT filter,",
+          "a managed authorizer, a SaaS pinning RS256 — is outside the repo and invisible here.",
+          "",
+          "---",
+          "",
+          readme,
+        ].join("\n"),
+      );
+    },
+  );
+
+  // 15d. ASP.NET Core backend + browser frontend on Asgard — emit the finished app, not instructions.
+  server.registerTool(
+    "tide_asgard_scaffold",
+    {
+      description:
+        "SCAFFOLD AN ASP.NET CORE (.NET) BACKEND + BROWSER FRONTEND SECURED WITH TIDECLOAK VIA ASGARD. Returns FINISHED files to WRITE — a realm script that creates the public frontend client, the tide-mtls backend client and the AUDIENCE MAPPER (backend in the frontend's access-token aud) and exports both adapter configs; the ASP.NET Program.cs/csproj (asgard 4f41371: AddAsgard + RequireTokenBinding(Binding.DPoP) — EdDSA validation, mandatory DPoP binding, mTLS enrollment with identity paths under Asgard:, UseExceptionHandler, the pack's known-good DPoP relay page instead of Asgard's UseTide_over_DPoP, server-side role checks); and a vanilla or React frontend that calls the API through IAMService.fetch. Features: 'delegation' = the backend acts on the user's behalf (user-approved resource delegation + DPoP token exchange, calls TideCloak over mTLS as the user); 'lock' = the backend locks (encrypts) user data under a Forseti policy and unlocks it for authorized callers, with an admin-only policy deployment endpoint. Modelled on the asgard examples StandardResourceDelegation and LockingUserDataWithTide. CALL THIS when the user wants a C#/.NET/ASP.NET backend with Tide, a backend that acts for the user / calls another service on their behalf, or server-side encryption of user data. Ask which features and frontend first; state the availability caveats it returns.",
+      inputSchema: {
+        appName: z.string().optional().describe("App name, e.g. 'Payroll Portal'. Drives project and client names."),
+        features: z
+          .array(z.enum(["delegation", "lock"]))
+          .optional()
+          .describe("ASK THE USER. 'delegation' = backend acts for the user; 'lock' = backend encrypts user data under a policy. Default both."),
+        frontend: z.enum(["vanilla", "react"]).optional().describe("Frontend flavour. Default vanilla."),
+        lockContract: z
+          .enum(["tag-roles", "relationship"])
+          .optional()
+          .describe("Built-in ORK contract for 'lock'. 'tag-roles' = SimpleTagBasedDecryption:1 (ORK main; caller needs realm role _tide_<tag>.encrypt to lock, _tide_<tag>.decrypt to unlock). 'relationship' = RelationshipAttestation:1 (ORK main since c69fc4f6, 2026-10-16; caller needs the policy's subject role AND _tide_encryptor to lock, _tide_decryptor to unlock). Default tag-roles."),
+        realm: z.string().optional().describe("Realm name. Default: app slug."),
+        tidecloakUrl: z.string().optional().describe("TideCloak base URL. Default http://localhost:8080."),
+        appOrigin: z.string().optional().describe("Origin the ASP.NET server (and page) is served on. Default http://localhost:3000."),
+        frontendClient: z.string().optional().describe("Public browser client id. Default '<slug>-web'."),
+        backendClient: z.string().optional().describe("Confidential tide-mtls client id. Default '<slug>-api'."),
+        adminRole: z.string().optional().describe("Realm role allowed to deploy the lock policy. Default '<slug>-admin'."),
+        userRole: z.string().optional().describe("Realm role allowed to lock data. Default '<slug>-user'."),
+        asgardRoot: z.string().optional().describe("Path to an asgard checkout (branch main, >= a77fd5a; main-asgard-merge merged into main on 2026-11-09). Default $(HOME)/asgard."),
+        tidecloakJsPath: z
+          .string()
+          .optional()
+          .describe("Path to tidecloak-js/packages/tidecloak-js on branch main-asgard-merge (>= fd6c41f), built (published @tidecloak/js lacks delegation). Default ~/tidecloak-js/packages/tidecloak-js."),
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false },
+    },
+    async (args) => {
+      const base = join(PACK_ROOT, "reference-apps", "_asgard-scaffold");
+      const rd = (rel: string) => {
+        const full = join(base, rel);
+        return existsSync(full) ? readFileSync(full, "utf-8") : null;
+      };
+      if (!rd("server/Program.cs")) {
+        return errorResponse("Scaffold missing. Expected reference-apps/_asgard-scaffold/server/Program.cs.");
+      }
+
+      const appName = args.appName?.trim() || "My App";
+      const slug = appName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "app";
+      const pascal = appName.replace(/[^A-Za-z0-9]+/g, " ").trim().split(/\s+/)
+        .map((w) => w[0].toUpperCase() + w.slice(1)).join("").replace(/^[0-9]/, "_$&") || "App";
+      const lockContract = args.lockContract ?? "tag-roles";
+      const features = new Set<string>(args.features?.length ? args.features : ["delegation", "lock"]);
+      features.add(lockContract === "relationship" ? "lock-relationship" : "lock-tag-roles");
+      const contractId = lockContract === "relationship" ? "RelationshipAttestation:1" : "SimpleTagBasedDecryption:1";
+      const lockTag = `${slug}-data`; // ONE tag, no spaces: it is also a role name / the assignmentId
+      const networkRoles = lockContract === "relationship"
+        ? ["_tide_encryptor", "_tide_decryptor"]
+        : [`_tide_${lockTag}.encrypt`, `_tide_${lockTag}.decrypt`];
+      const fw = args.frontend ?? "vanilla";
+      const realm = args.realm ?? slug;
+      const tcUrl = (args.tidecloakUrl ?? "http://localhost:8080").replace(/\/$/, "");
+      const origin = (args.appOrigin ?? "http://localhost:3000").replace(/\/$/, "");
+      const fe = args.frontendClient ?? `${slug}-web`;
+      const be = args.backendClient ?? `${slug}-api`;
+      const adminRole = args.adminRole ?? `${slug}-admin`;
+      const userRole = args.userRole ?? `${slug}-user`;
+      const serverDir = `${pascal}.Server`;
+      const clientDir = `${slug}.client`;
+
+      // Keep the blocks for the chosen features, drop the rest, and always drop the marker lines.
+      const markerRe = /^\s*(?:\/\/|<!--|\{\/\*)\s*\[(\/?)(delegation|lock|lock-relationship|lock-tag-roles)\]\s*(?:-->|\*\/\})?\s*$/;
+      const strip = (text: string) => {
+        const outLines: string[] = [];
+        let skipping: string | null = null;
+        for (const line of text.split("\n")) {
+          const m = markerRe.exec(line);
+          if (m) {
+            const [, close, feat] = m;
+            if (!close && !skipping && !features.has(feat)) skipping = feat;
+            if (close && skipping === feat) skipping = null;
+            continue;
+          }
+          if (!skipping) outLines.push(line);
+        }
+        return outLines.join("\n");
+      };
+      const fill = (text: string) =>
+        strip(text)
+          .replaceAll("__APP__", appName)
+          .replaceAll("__APP_TITLE__", appName)
+          .replaceAll("__FRONTEND_CLIENT__", fe)
+          .replaceAll("__POLICY_ID__", `${realm}:${slug}:lock`)
+          .replaceAll("__CONTRACT_ID__", contractId)
+          .replaceAll("__ADMIN_ROLE__", adminRole)
+          .replaceAll("__USER_ROLE__", userRole)
+          .replaceAll("__LOCK_TAG__", lockTag)
+          .replaceAll("__ASGARD_ROOT__", args.asgardRoot ?? "$(HOME)/asgard")
+          .replaceAll("__CLIENT_ESPROJ__", `../${clientDir}/${clientDir}.esproj`)
+          .replaceAll("__APP_ORIGIN__", origin)
+          .replaceAll("__CLIENT_PKG__", clientDir)
+          .replaceAll("__TIDECLOAK_JS__", args.tidecloakJsPath ?? "~/tidecloak-js/packages/tidecloak-js")
+          .replaceAll("__REL_TO_SERVER__", `..\\${serverDir}`)
+          .replaceAll("__REL_TO_SERVER_POSIX__", `../${serverDir}`);
+
+      const clientRoot = fw === "react" ? "client-react" : "client-vanilla";
+      const clientFiles = fw === "react"
+        ? ["index.html", "src/main.jsx", "src/App.jsx"]
+        : ["index.html", "src/main.js"];
+      const files: Array<[string, string, string]> = [
+        // written into the USER's project (a template literal, so the shipped-path gate does not read it as a pack path)
+        [`scripts/tide-asgard-realm.sh`, "bash", rd("realm/tide-asgard-realm.sh") ?? ""],
+        [`${serverDir}/Program.cs`, "csharp", fill(rd("server/Program.cs")!)],
+        [`${serverDir}/${serverDir}.csproj`, "xml", fill(rd("server/App.Server.csproj") ?? "")],
+        [`${serverDir}/appsettings.json`, "json", rd("server/appsettings.json") ?? ""],
+        [`${serverDir}/Properties/launchSettings.json`, "json", fill(rd("server/launchSettings.json") ?? "")],
+        [`${serverDir}/.gitignore`, "gitignore", rd("server/gitignore") ?? ""],
+        // Raw, never filled: the enclave pins this page's inline-script hash. Program.cs checks it at startup.
+        [`${serverDir}/tide_dpop_auth.html`, "html", rd("server/tide_dpop_auth.html") ?? ""],
+        [`${clientDir}/${clientDir}.esproj`, "xml", fill(rd(`${clientRoot}/App.Client.esproj`) ?? "")],
+        [`${clientDir}/package.json`, "json", fill(rd(`${clientRoot}/package.json`) ?? "")],
+        [`${clientDir}/vite.config.js`, "js", fill(rd(`${clientRoot}/vite.config.js`) ?? "")],
+        [`${clientDir}/.npmrc`, "ini", rd(`${clientRoot}/npmrc`) ?? ""], // stored without the dot: npm never packs .npmrc
+        [`${clientDir}/check-tidecloak-js.mjs`, "js", rd(`${clientRoot}/check-tidecloak-js.mjs`) ?? ""],
+        // Served at <origin>/silent-check-sso.html: one of the two EXACT redirect URIs the realm registers (AP-94).
+        [`${clientDir}/public/silent-check-sso.html`, "html", rd(`${clientRoot}/public/silent-check-sso.html`) ?? ""],
+        ...clientFiles.map((f): [string, string, string] =>
+          [`${clientDir}/${f}`, f.endsWith(".html") ? "html" : "jsx", fill(rd(`${clientRoot}/${f}`) ?? "")]),
+        [`${pascal}.slnx`, "xml",
+          `<Solution>\n  <Project Path="${clientDir}/${clientDir}.esproj" />\n  <Project Path="${serverDir}/${serverDir}.csproj" />\n</Solution>\n`],
+      ];
+      const missing = files.filter(([, , c]) => !c).map(([p]) => p);
+      if (missing.length) return errorResponse(`Scaffold incomplete, empty: ${missing.join(", ")}`);
+
+      const env = `REALM=${realm} FRONTEND_CLIENT=${fe} BACKEND_CLIENT=${be} APP_ORIGIN=${origin} ` +
+        `TIDECLOAK_URL=${tcUrl} SERVER_DIR=./${serverDir} CLIENT_DIR=./${clientDir}` +
+        (features.has("lock") ? ` REALM_ROLES="${adminRole} ${userRole} ${networkRoles.join(" ")}"` : "");
+      const featureLines = [
+        features.has("delegation")
+          ? "- **delegation** — `GET /api/delegated/users`: `[RequireExchangeApproval(ApprovalRequirement.Basic)]` (signed by the browser's DPoP key). The backend exchanges the user's token for one bound to its mTLS certificate and calls TideCloak **as the user** (the user needs realm-management `view-users` + `query-users` for this sample call; replace it with your own)."
+          : null,
+        features.has("lock")
+          ? `- **lock** — \`POST /api/admin/lock-policy\` (realm role \`${adminRole}\`, \`ApprovalRequirement.Basic\`) deploys policy \`${realm}:${slug}:lock\` (for encryption AND decryption); \`POST /api/lock\` (realm role \`${userRole}\`, **\`ApprovalRequirement.TideEnabled\`**) encrypts locally under the realm key while the ORKs threshold-sign a proof binding the tags, and returns the cipher; \`POST /api/unlock\` (same role and approval) sends the cipher with the SAME tag, the ORKs check the policy and the caller's roles, and the backend combines their partial decryptions and returns the text.`
+          : null,
+      ].filter((l): l is string => l !== null);
+
+      const text = [
+        `# ${appName} — ASP.NET Core + Asgard scaffold`,
+        "",
+        "> **Say this to the user before writing anything (GAP-075):** this scaffold builds Asgard from source: asgard `main` (>= a77fd5a; `main-asgard-merge` merged into it on 2026-11-09)",
+        "> AND the ORK repo beside it (`../../../../project/ork` from the asgard projects; ORK `>= 70e0c77f` for `Lock(options)`/`Unlock`). NuGet `Tide.Asgard.AspNetCore.Authentication` 0.1.1 (2026-11-19, from asgard `8b5d81b`) now ships the new API with the ORK client bundled, but the scaffold is not switched to it or measured with it yet. 0.1.0 is the OLD API.",
+        "> The frontend needs tidecloak-js branch",
+        "> `main-asgard-merge` (>= fd6c41f), built — published `@tidecloak/js` cannot answer the delegation challenge, and older builds speak the old protocol",
+        "> (the client's `check-tidecloak-js.mjs` fails the build if it can't). The realm must have **IGA enabled**:",
+        "> the backend's certificate is issued through IGA change requests. ORK, TideCloak and Asgard must be from the same `main-asgard-merge` generation (certificate EKU and `t.ssk` encoding changed together). If they lack ORK/asgard access, stop here.",
+        "",
+        "## What this builds",
+        "",
+        `- **${fe}** — public client the browser logs in with (DPoP-bound tokens). Audience mapper puts **${be}** in its access tokens: the API rejects tokens without it, and token exchange v2 refuses them.`,
+        `- **${be}** — confidential client, \`clientAuthenticatorType=tide-mtls\`, \`standard.token.exchange.enabled=true\`, no secret. The ASP.NET server authenticates as it with a TideCloak-issued certificate it enrolls itself.`,
+        `- **${serverDir}** serves the API and the built frontend on ${origin} (same origin, so DPoP \`htu\` and the relay page need no proxy).`,
+        `- \`GET /api/me\` — authenticated + DPoP, no delegation. Use it first to prove login works.`,
+        ...featureLines,
+        "",
+        "## Order of operations",
+        "",
+        "1. **Realm.** If the realm does not exist yet, bootstrap it (tide_scenario_bootstrap / tide_playbook bootstrap-realm-from-template) but run step 2 **before IGA is enabled** when you can — the enable-IGA adopt-scan then attests the clients and mapper in one pass. On a realm that already has IGA, step 2's writes become change requests to approve.",
+        `2. **Clients + audience mapper:** \`${env} bash scripts/tide-asgard-realm.sh clients\``,
+        features.has("lock")
+          ? `   This also creates realm roles \`${adminRole}\`, \`${userRole}\` and the ones the ${contractId} contract checks: ${networkRoles.map((r) => `\`${r}\``).join(", ")}. Users who lock need \`${userRole}\` (checked by your server) **and** \`${networkRoles[0]}\` (checked by the network); to unlock they also need \`${networkRoles[1]}\`. Assign them one per request on an IGA realm; sign in again afterwards.`
+          : null,
+        `3. **Adapter configs:** \`${env} bash scripts/tide-asgard-realm.sh export\` — writes \`${clientDir}/tidecloak.json\` and \`${serverDir}/appsettings.Tide.json\` (live enrollment_token, gitignored, mode 600).`,
+        `4. **Run:** \`dotnet run --project ${serverDir}\` (builds the frontend into wwwroot). First start files \`REQUEST_REALM_CERT\` + \`REQUEST_SERVER_CERT\`; until both are approved+committed, Tide calls return \`503 Asgard-Exception: ResourceIdentityNotRegistered\`.`,
+        `   Locally, the backend reaches TideCloak only at \`https://${realm}.client.${new URL(tcUrl).hostname}:8443\` — add \`127.0.0.1 ${realm}.client.${new URL(tcUrl).hostname}\` to /etc/hosts (.NET does not resolve *.localhost). Without it, every delegated/lock call is a 500 \`Name or service not known\`.`,
+        `5. **Approve** REQUEST_REALM_CERT first, then REQUEST_SERVER_CERT (browser -> TideCloak with the admin's own token, AP-89). Confirm with \`bash scripts/tide-asgard-realm.sh check\` — it checks \`tide-server-identity/realmCertificate\`, because a committed CR alone is not proof. Wait for the log line \`Resource identity enrolled\`. On a realm with no certificate yet, start backends ONE AT A TIME: each one enrolling at once files its own REQUEST_REALM_CERT (if that happened, approve ONE realm request plus its dependent server request and cancel the rest; never deny a realm request). One adapter download per backend replica: each download supersedes the last token. If a request is denied, the backend waits forever: delete \`.tide-identity/resource.csr\`, run \`export\` again for a fresh token (the old one is single-use), restart.`,
+        features.has("lock")
+          ? `6. **Deploy the lock policy** as a \`${adminRole}\` user (button in the page / \`POST /api/admin/lock-policy\`), approve its change request, then lock and unlock. Contract \`${contractId}\` is built into the ORK — nothing to write or deploy. ${lockContract === "relationship" ? "It is on ORK `main` since `c69fc4f6` (2026-10-16); a network on an older ORK build does not have it, so confirm with the Tide team there. The policy names subject `Role` = `" + userRole + "` and assignmentId `" + lockTag + "`; every item's only tag is that id (tide_scenario relationship-attestation)." : "It is on ORK `main`. The caller must hold realm role `_tide_" + lockTag + ".encrypt` for the tag `" + lockTag + "` (and `.decrypt` to read). For per-user, per-group or per-role access to a record, pass lockContract: \"relationship\" (RelationshipAttestation:1)."}`
+          : null,
+        "",
+        "Also ask the two end-user questions (branding, post-signup details) once the realm works.",
+        "",
+        "## Files — WRITE these (paths relative to the solution folder)",
+        "",
+        `\`${serverDir}/tide_dpop_auth.html\` is the DPoP relay page the login enclave opens. Write it EXACTLY as given — do not reformat, minify or \"fix\" it (AP-88). The enclave's CSP only runs its inline script if it hashes to \`sha256-utc6UrebuHOyLd/2aiMXS/p1EDy9UZBDe/XEMKDw9Mc=\`, and Program.cs refuses to start otherwise. Asgard's \`UseTide_over_DPoP\` (formerly \`UseTideSecuredDPoP\`) failed that hash at asgard ad6298f and login hung at \"verification\" (GAP-068). Since asgard 8b5d81b its embedded page is this same known-good page and its CSP pins this hash, but that is NOT measured yet, so the scaffold still serves its own copy.`,
+        "",
+        ...files.flatMap(([path, lang, content]) => [`### \`${path}\``, "", "```" + lang, content.replace(/\s+$/, ""), "```", ""]),
+        "## Verify",
+        "",
+        "- `scripts/tide-asgard-realm.sh check` is all `ok`.",
+        `- \`GET ${origin}/api/me\` with the DPoP-bound token sent as \`Authorization: Bearer\` -> 401 \`invalid_token\` ("requires the DPoP authentication scheme"); with \`Authorization: DPoP\` but no \`DPoP\` proof header -> 400 \`invalid_request\`; in the page -> 200 with your username. (From Asgard's own negative suite, tests/aspnet/tests/negative.spec.ts; not re-measured by the pack.)`,
+        features.has("delegation")
+          ? "- `delegated` button: first response is a 401 with `Resource-Delegation-Key` (visible in the network tab), the retry returns 200."
+          : null,
+        features.has("lock")
+          ? `- \`lock\` as a user WITHOUT \`${userRole}\` -> 403; deploying the policy as a non-admin -> 403; before the policy is approved -> 409 policy-not-deployed.\n- \`unlock\` of a fresh cipher returns the same text. A user with \`${userRole}\` but WITHOUT \`${networkRoles[1]}\` is refused by the ORKs (no plaintext). A cipher from another policy or tag is refused. Use the exported backend adapter config as is: Asgard passes its \`thresholdT\` to the ORK client (do not hand-edit it).`
+          : null,
+        `- \`${serverDir}/.tide-identity/\` and \`appsettings.Tide.json\` are gitignored and never committed.`,
+        "- Production logs: Asgard before 8b5d81b wrote exchanged tokens and dokens to stdout (GAP-077). From 8b5d81b the SDK logs only enrolment messages; on an older checkout, filter or redirect stdout.",
+        "",
+        "## Do not",
+        "",
+        "- Use NuGet `Tide.Asgard.*` 0.1.0, `AddTokenExchange`, or a client secret — that is the old API. (0.1.1 is the new API, but this scaffold references source.)",
+        "- Call `builder.AddAsgard()` without `.RequireTokenBinding(...)`, or with `SupportBindings = 0` — Asgard then accepts plain, replayable bearer tokens. Call the API with plain `fetch`/`secureFetch` — only `IAMService.fetch` answers the delegation challenge.",
+        "- Put the identity paths under `Keycloak:` — Asgard (>= 12a4591) reads them from `Asgard:` and silently writes the private keys to the working directory otherwise.",
+        "- Drop the audience mapper or put it on the id token only — it must be on the ACCESS token.",
+        "- Treat `[Authorize]`/`[RequireExchangeApproval]` as authorization, or let any user deploy policies (AP-91).",
+        "- Return unlocked plaintext to anyone but the caller the server and the policy just authorized, log it, or cache it. Unlock decrypts on this backend, so the plaintext exists here.\n- Unlock with different tags than the item was locked with: they are signed into the cipher, so the ORKs refuse it.",
+        "- Switch to Asgard's `app.UseTide_over_DPoP(...)` (formerly `UseTideSecuredDPoP`) without testing a login: its page failed the enclave's CSP hash at ad6298f. From 8b5d81b it ships the known-good page with a matching CSP, but that is not measured. The scaffold serves the known-good page itself.",
+        "",
+        "Full reference: tide_playbook protect-aspnet-core-asgard; scenarios aspnet-delegated-backend / aspnet-locked-user-data.",
+      ].filter((l): l is string => l !== null).join("\n");
+
+      return textResponse(text);
     },
   );
 

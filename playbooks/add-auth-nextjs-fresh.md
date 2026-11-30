@@ -626,9 +626,14 @@ After completing all steps, verify:
 
 **Fix**:
 1. TideCloak Admin → Clients → {your-client} → Settings
-2. Add to "Valid Redirect URIs": `http://localhost:3000/*`
-3. Add to "Valid Post Logout Redirect URIs": `http://localhost:3000/*`
-4. Save
+2. "Valid Redirect URIs": exactly `http://localhost:3000/auth/redirect` and
+   `http://localhost:3000/silent-check-sso.html`. Never `http://localhost:3000/*` (AP-94).
+3. "Valid Post Logout Redirect URIs": `+` (same as the redirect URIs). The SDK logs out to
+   `/auth/redirect`.
+4. "Proof Key for Code Exchange Code Challenge Method": `S256` (attribute
+   `pkce.code.challenge.method`). The SDK sends S256 by default.
+5. Save. On an IGA realm this is a change request; after the multiAdmin flip it needs an enclave
+   approval.
 
 ---
 

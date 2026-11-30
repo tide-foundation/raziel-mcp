@@ -79,7 +79,86 @@ Standard OIDC token endpoint used for RFC 8693 token exchange (server-to-server,
 - `subject_token=<user access token>`
 - `actor_token=<acting-party token>` (optional)
 
-For the shipped .NET wiring, see `playbooks/protect-aspnet-core-asgard.md` (Step 5). Browser-driven server-side delegation (the asgard-tide Node SDK, the same one keylessh uses) is unmerged and intentionally not documented here.
+Asgard's DPoP-delegated form (asgard `main-asgard-merge`) sends it over mTLS as the `tide-mtls` client:
+- `subject_token=<user DPoP access token>`, `subject_token_type=urn:ietf:params:oauth:token-type:access_token`
+- `actor_token=<delegation+jwt signed by the browser DPoP key>`, `actor_token_type=urn:ietf:params:oauth:token-type:delegation+jwt`
+- `tide_delegation=<enclave witness signature>` (Tide-secured delegation only); `audience=<target client>` (optional)
+- Response adds `doken` when `tide_delegation` was sent.
+- Endpoint: `https://{realm}.client.{host}:8443/realms/{realm}/protocol/openid-connect/token`, over mTLS
+  with the backend's enrolled certificate.
+- The issued token carries `cnf.x5t#S256` = base64url(SHA-256) of the backend's certificate. It also
+  carries `t.ssk`, which is **base64url** since idp-extensions `2c6928f`
+  (`DPoPTokenExchangeProvider.java:523`). The ORK accepts base64url SPKI since `f563fdfc`. With
+  mixed versions, delegated-token verification fails. VERIFIED (platform owners).
+- An audience-limited exchanged token carries `"resource_access": {}` when every client role was
+  pruned (ork `f563fdfc`). VERIFIED (ORK owner).
+
+Backend → backend form (asgard `>= 12a4591`, `GetHttpClient(id)`): the subject token is the calling
+backend's **certificate-bound** token. The delegation is an ES256 `delegation+jwt` signed by that
+backend's certificate key, with header `bind: "mtls"`, `delegate_cnf.spt` = SHA-256 of the called
+backend's key, and `ath` = SHA-256 of the subject token. The Tide witness is signed with the calling
+backend's Tide key. Client side VERIFIED (`ClientMTLSAndExchangeHandler.cs:81-131`). How TideCloak
+handles a certificate-bound subject token is INFERRED; it was not read here.
+
+The ORK does not age-check delegation-approval timestamps (`TideSignature.cs`). Replay is bounded
+only by the delegation token's lifetime. Asgard checks `iat` within its own window (default 10 min).
+VERIFIED (ORK owner).
+
+The backend client needs `standard.token.exchange.enabled=true`, and the subject token must already
+carry it in `aud`. See `playbooks/protect-aspnet-core-asgard.md`. The Node `asgard-tide` delegation SDK
+(keylessh) is still unmerged and not documented here.
+
+### Server Identity (mTLS enrollment) — iga-core
+
+Provider id `tide-server-identity`, in `tidecloak-iga-extensions/iga-core`
+(`ServerIdentityResourceProvider.java`). Used by Asgard's enrollment, which `RequireTokenBinding(...)`
+starts (asgard `>= 12a4591`; the old `ResourceAuthenticationMode.AutoMTLSEnrollment` is gone).
+
+```
+POST /realms/{realm}/tide-server-identity/request          Authorization: Bearer <enrollment_token>
+     body: PKCS#10 CSR (PEM or base64 DER), subject CN=client_<clientId>
+GET  /realms/{realm}/tide-server-identity/status?fingerprint=SHA256:<b64url(sha256(SPKI))>
+GET  /realms/{realm}/tide-server-identity/realmCertificate
+GET  /realms/{realm}/tide-server-identity/crl
+```
+
+- `request` needs no user auth. The single-use enrollment token is bound to the client the CSR names.
+  It files an IGA change request `REQUEST_SERVER_CERT`, plus `REQUEST_REALM_CERT` if the realm has no
+  CA yet. The server CR depends on the realm CR.
+- `status` returns `{status, certificate, rootCa}`; usable once `status == "ACTIVE"`.
+- `realmCertificate` returns 200 only once the realm root CA **and** the leaf exist. A committed CR
+  alone is not proof (commit is capability-gated).
+- After enrollment, the backend calls TideCloak at `https://{realm}.client.{host}:8443` (port fixed in
+  Asgard) with the issued client certificate. The server certificate must chain to the realm root CA
+  and be issued to `CN=realm_{realm}` with a DNS SAN for that host.
+- Certificates (asgard `>= 12a4591`, ork `f563fdfc`): realm root CA `CN=realm_{realm}_ca`, Ed25519 (its
+  key equals the realm's EdDSA `jwk`), pathlen 0, no CRL/OCSP fetch by Asgard. A resource certificate
+  has subject exactly `CN=client_{clientId}`, SAN `URI:urn:tide:client:{client uuid}`, no DNS name,
+  and EKU exactly {serverAuth, clientAuth}. The ORK issuer (`ResourceIdentitySignRequest.cs`) and the
+  TideCloak validators (iga-extensions `6cae16b` `IssuedCertificateValidator`, idp-extensions `2c6928f`
+  `TideMtlsAuthenticator`) changed together. Mixed versions fail certificate commit.
+- Because resource certificates are valid TLS **server** certificates, a caller verifying a backend
+  must check the identity (`CN=client_<id>` / SAN `urn:tide:client:<uuid>`), not just the realm CA
+  signature.
+
+VERIFIED (source, 2026-10-15; vendor test `mtls-exchange.spec.ts`).
+
+### Tide Policies — iga-core
+
+Provider id `tide-policy` (`TidePolicyResource.java`). Used by Asgard's `TidecloakPolicyProvider`.
+
+```
+GET  /realms/{realm}/tide-policy/find/{id}      Bearer (any authenticated user)
+GET  /realms/{realm}/tide-policy/all            Bearer (any authenticated user)
+POST /realms/{realm}/tide-policy/add            Bearer; form: id, data=<base64 unsigned Policy bytes>
+```
+
+- `add` with IGA on returns `{"changeRequestId": ...}` (`CREATE_TIDE_POLICY`, signable only by the
+  `tide-realm-admin` quorum). With IGA off it writes directly and returns `{"id": ...}`; **no role
+  check** (GAP-076).
+- `find/{id}` is **not realm-scoped**: the query filters on `id` only (GAP-076).
+
+VERIFIED (source, 2026-10-15).
 
 ---
 

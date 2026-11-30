@@ -2,6 +2,357 @@
 
 All notable changes to `@tideorg/mcp` (the Tide Agent Pack) are documented here.
 
+## 1.9.35 — Asgard (.NET): resync to `main` @ `a77fd5a`, `tide_asgard_scaffold`, token binding and delegation
+
+### Asgard resynced to `main` @ `a77fd5a` (2026-11-30)
+
+Asgard `main-asgard-merge` was merged into `main` (PR #106, 2026-11-09). The pack now pins asgard
+`main` @ `a77fd5a` and re-vendors `sources/asgard-sdk` (15 files changed; same redactions, no
+`client.pfx`). Everything below is VERIFIED by reading source or package contents, and NOT yet measured.
+
+- **NuGet 0.1.1 is usable.** `Tide.Asgard.AspNetCore.Authentication` 0.1.1 (2026-11-19, from `8b5d81b`)
+  has the new API and bundles `Tide.Asgard.Core`, `Ork.Clients`, `Ork.Models` and `Cryptide`, so it
+  builds without the private ORK source. 0.1.0 is still the old API. The scaffold still references
+  source; switching it to 0.1.1 is a follow-up once measured.
+- **mTLS-to-mTLS delegation.** Token exchange now accepts an mTLS-bound Bearer token (`cnf.x5t#S256`)
+  as well as DPoP, and TideCloak accepts certificate-bound subject tokens (idp-extensions `ab7f552`,
+  on `main`). A backend reached over mTLS can exchange, unlock and call the next backend. The
+  playbook's "cannot delegate further" finding (measured at `4f41371`) is replaced.
+- **Relay page fixed upstream (GAP-068).** The SDK's embedded `tide_dpop_auth.html` is now the
+  known-good page (sha256 `9d7844b9…`) and `UseTide_over_DPoP`'s CSP pins its hash. The scaffold keeps
+  serving its own copy until a login is measured. The `Example/Resources` copy is still stale.
+- **Fixed defects:** tokens and dokens are no longer logged (GAP-077, resolved by vendor); policy calls
+  use the `Tidecloak` HttpClient's base address instead of the token's `iss`.
+- **Vendor example:** `ResourceToResourceDelegation`'s analytics service now unlocks only what each
+  summary needs (`SimpleTagBasedDecryption:1`).
+- Tests: pins moved to `a77fd5a`; a new check that the snapshot's SDK relay page is the known-good page.
+
+### Asgard (.NET) 12a4591: token binding, backend-to-backend delegation, a smaller public API
+
+> Version note: PR #77 was cut from 1.9.32 and rebased on `main` (1.9.34, below). Where PR #77's earlier notes below describe `RelationshipAttestation:1` as
+> branch-only revision 3, 1.9.33 supersedes them: the contract is on ORK `main` and was measured end to
+> end (2026-10-16).
+
+### Asgard resynced to `main-asgard-merge` @ `12a4591` (tidecloak-js `fd6c41f`)
+
+On 2026-10-21 asgard `75ee91b` replaced the public API that the pack taught at `ad6298f`. Every .NET
+code block in the pack stopped compiling, and the scaffold the MCP tool emits with it.
+
+- **Security-critical: the unbound-token trap (AP-93).** The new entry point is
+  `builder.AddAsgard(...).RequireTokenBinding(o => o.SupportBindings = Binding.DPoP | Binding.mTLS)`.
+  `AddAsgard()` alone, or `SupportBindings = 0`, accepts unbound, replayable bearer tokens with no
+  warning. The playbook, framework matrix, troubleshooting, scaffold and EVAL-083 now say "never".
+- **Security-critical: identity paths moved to the `Asgard` section.** Keys left under `Keycloak:`
+  are ignored, and the private keys land world-readable in the working directory. The scaffold writes
+  `Asgard:{key}` into its owner-only `.tide-identity/`.
+- **Scaffold ported** (`reference-apps/_asgard-scaffold/server/Program.cs`, `App.Server.csproj`):
+  - `AddAsgard().RequireTokenBinding(Binding.DPoP)` and `ExchangeContextTokenForApplicationToken`;
+  - `ApprovalRequirement.Basic` / `TideEnabled`;
+  - no reference to the deleted `Tide.Asgard.AspNetCore.DPoP` project.
+  - It still serves the pack's known-good DPoP relay page. Asgard's embedded page is byte-identical
+    to the one measured failing the enclave CSP at `ad6298f`, and is not re-measured.
+  - Ported by reading source; not compiled by the pack (the build needs the ORK checkout).
+- **tidecloak-js guard** (`check-tidecloak-js.mjs`, both clients): the delegation wire protocol was
+  renamed (`Resource-Delegation`, `DelegationProofNotFound`). The guard now requires `>= fd6c41f` and
+  fails a `6b8860b` build. The old check passed it, and every delegated call would have looped on 401.
+  Tested against both commits' `lib/tidecloak.js`.
+- **Playbook rewritten** (`playbooks/protect-aspnet-core-asgard.md`):
+  - re-pinned to `12a4591`/`fd6c41f`;
+  - a token-binding section (DPoP vs mTLS, the proxy and TLS-termination limits);
+  - the `Asgard` section, `TIDECLOAK_JSON`, Docker `Asgard__*` volumes;
+  - role checks through `AddKeycloakAuthorization` / `RequireRealmRoles` / `EnableRolesMapping`,
+    replacing an ASSUMED note;
+  - backend → backend calls (`GetHttpClient(id)` + `[RequireExchangeApproval(level, id)]`, fixed ids,
+    https only, approval on the called side);
+  - the INFERRED limit that an mTLS-reached backend cannot exchange or lock;
+  - the vendor R2R example's `agent`/`http://` defects as do-not-copy;
+  - a must-reject checklist from the vendor's negative suite, with the gaps it does not cover (DPoP
+    `jti` replay, delegation replay, Tide-level negatives);
+  - an `ad6298f` → `12a4591` migration table, and updated known defects.
+- **Platform coupling** from the ORK and TideCloak owners:
+  - ORK, TideCloak and Asgard must be upgraded together. Certificate EKU is exactly {serverAuth,
+    clientAuth} (ork `f563fdfc`, iga-extensions `6cae16b`, idp-extensions `2c6928f`), and `t.ssk` is
+    base64url.
+  - Callers must check a backend certificate's identity (`CN=client_<id>`), not only its issuer.
+  - Pruned exchanged tokens carry `"resource_access": {}`.
+  - The ORK does not age-check delegation-approval timestamps.
+- **Groups-mapper sign-in lockout (T-28, AP-92).**
+  - On TideCloak with iga-extensions `main-asgard-merge` ≤ `6cae16b`, adding a group-membership mapper
+    to an **existing** client under IGA locks every user out (`Attested unit signature validation
+    failed`). Fixed by iga-extensions `064731c` (`origin/main`). Recovery: `REMOVE_PROTOCOL_MAPPER`.
+  - The Asgard realm script now ships the `groups` mapper inside both client-create bodies. It refuses
+    the risky add unless `ALLOW_GROUPS_MAPPER_ON_EXISTING_CLIENT=1`.
+  - Warnings were added where the pack teaches the mapper (`canon/tidecloak-bootstrap.md`,
+    `deploy-tidecloak-docker`, `relationship-attestation`). The realm-template path (mapper before
+    IGA) is unaffected and stays as shipped.
+- **Snapshot re-vendored** (`sources/asgard-sdk` @ `12a4591`, `git archive`):
+  - `client.pfx` and build output excluded;
+  - `enrollment_token`, `client-origin-auth-*` and `gVRKCertificate` redacted in 9 files;
+  - the vendor's agent skill moved out of `.claude/` to `_vendor-agent-skill/`;
+  - recorded in `sources/asgard-sdk/SNAPSHOT.md`. A content gate fails on any `tsei` token, `.pfx`,
+    build output or `.claude/` in the snapshot, and requires SNAPSHOT.md to name `12a4591`.
+- Canon updated: `framework-matrix`, `troubleshooting` T-23/T-24 (new rows for every 12a4591 error)
+  and new T-28, `anti-patterns` AP-92/AP-93, `tidecloak-endpoints` (certificate shape, `t.ssk`,
+  backend → backend exchange), `invariants`, `tidify-compatibility`, `concepts`. Also updated: the
+  `migrate-from-existing-auth` playbook, the `check-tidify.sh` preflight, reference apps
+  `aspnet-delegated-backend` / `aspnet-locked-user-data`, notes, and GAP-075/077 (re-checked; both
+  still open).
+- Evals: EVAL-083 revised to the new API; EVAL-084 (must-reject list and its gaps), EVAL-085
+  (backend → backend), EVAL-086 (groups mapper on an existing IGA client) added.
+- Tests: pinned old-API strings in `smoke.test.mjs` replaced with the new ones. New gates check that
+  the scaffold calls `RequireTokenBinding`, writes `Asgard:` paths, uses `Basic`/`TideEnabled`, and
+  guards `>= fd6c41f`. Further gates check the realm script's groups-mapper guard, the lockout docs,
+  the unbound-token warning, and the snapshot. With the redirect/PKCE gates below: 678 → 726.
+
+### Asgard 4f41371: unlock, the new Lock(options) shape, and what the local run measured
+
+Asgard `main-asgard-merge` moved to `4f41371` (2026-10-22). The snapshot is re-vendored and redacted
+as before.
+
+- **Unlock exists.** `CreateLockContext().UsePolicy(id).Unlock(new UnlockOptions()...)`. The ORKs
+  check the policy and the caller and return partial decryptions; the backend decrypts. New playbook
+  Step 8b (requirements, failure modes, security, verification), unlock rows in T-24, EVAL-088.
+  Every "Asgard has no unlock" claim is gone (playbook, framework matrix, scaffold, the
+  `aspnet-locked-user-data` scenario, manifest, anti-patterns, INDEX, EVAL-083).
+- **Breaking:** `CreateLockContext(options)...Lock()` is now `CreateLockContext()...Lock(options)`,
+  and `AddItemsToLock` is `AddItemListToLock` (ork `70e0c77f`). The scaffold did not compile at
+  `4f41371`; it is fixed and gains an `/api/unlock` endpoint and an Unlock button (vanilla, React).
+  The lock policy now also calls `UseForDecryption()`.
+- **Not E2EE.** Unlock decrypts on the backend. AP-22 and Step 8b now say where the line is.
+- **`thresholdT`.** Asgard passes the adapter's `thresholdT` to the ORK client (default 14 otherwise).
+  Use the downloaded adapter config as is; only direct `Ork.Clients` users pass `networkThreshold`.
+- **Old ciphers** locked before ork `70e0c77f` very likely cannot be unlocked (INFERRED).
+- **Chains:** "a backend reached over mTLS cannot exchange" is now VERIFIED on both sides: TideCloak
+  answers a certificate-bound subject token with 501.
+- **Duplicate realm certificate requests:** "deny all" was wrong. Denying a realm request leaves its
+  server requests `DRAFT` forever. Approve one pair, cancel the rest, re-enrol (AP-95, Step 6, T-24,
+  the realm script).
+- **Enrollment token:** one week, single-use, and each adapter download supersedes the last. One
+  download per replica.
+- **Measured on the local stack 2026-10-22:**
+  - `resource.crt` is DER;
+  - a missing or self-signed client certificate gets HTTP 400 at the `:8443` vhost, not a handshake drop;
+  - a failed ORK signing surfaces in the browser as a CORS error (TideCloak's 502 has no CORS headers);
+  - the groups-mapper lockout also hit a client created with the mapper before IGA on iga-extensions
+    `6cae16b`. T-28, AP-92, the bootstrap canon and the playbook no longer call that path safe.
+- **Policies on a first-admin realm** return 400; grant `tide-realm-admin` first.
+- **The admin console's "Add an app" next steps** still show the `ad6298f` API. The playbook says to
+  ignore them.
+- Pins moved to `4f41371` where they describe current behaviour; historical measurements keep their
+  commit.
+
+### Several Asgard backends on one realm: enrol one at a time (AP-95)
+
+Measured on the local Tide stack on 2026-10-22 (asgard `12a4591`, iga-extensions `6cae16b`) with a
+three-backend chain.
+
+- **"Filed once per realm" was wrong.** Backends that enrol at the same time on a realm with no
+  certificate each file a `REQUEST_REALM_CERT` (3 backends → 3 requests). The playbook (Step 6), the
+  scaffold's printed steps and T-24 now say: start one backend, approve its realm then server
+  certificate, then start the rest. `tide-asgard-realm.sh check` fails with `PROBLEM` when more than
+  one realm request is pending. If duplicates exist: approve one realm request and its dependent server
+  request, cancel the other pairs. Never deny a realm request: its server requests stay `DRAFT`.
+- **A denied certificate request leaves the backend polling forever.** Recovery: delete
+  `.tide-identity/resource.csr`, `export` a fresh `enrollment_token` (single-use; reuse fails with
+  `Forbidden`), restart.
+- **Enclave approval of the certificates is measured.** Replaces the REQUIRES_RUNTIME_VALIDATION
+  note in Step 6.
+- **The scaffold does not generate backend chains.** Step 11 and the fast path now say so.
+- AP-95, EVAL-087.
+
+### Browser clients: exact redirect URIs and PKCE S256 (AP-94)
+
+Every browser (public) client the pack creates registered `<origin>` and `<origin>/*` as redirect
+URIs, and none required PKCE. A wildcard lets any page on the origin receive an authorization code. It
+is also what the upstream admin-console app designer forbids.
+
+- **Exact URIs everywhere.** Clients now register exactly `<origin>/auth/redirect` and
+  `<origin>/silent-check-sso.html`, and the exact web origin. This covers `templates/shared`, both
+  Next.js realm templates, the realm in `deploy-tidecloak-docker`, and the Asgard realm script, which
+  also tightens an existing client and checks it.
+- **PKCE required (`pkce.code.challenge.method` = `S256`).** First verified from source that every
+  browser SDK the pack uses already sends S256:
+  - tidecloak-js 0.14.17: `lib/tidecloak.js:125`, `src/utils/initOptions.js:74`;
+  - tidecloak-js `fd6c41f`: `lib/tidecloak.js:97`, `src/IAMService.js:164`.
+  So requiring it breaks no pack app.
+- **Asgard scaffold clients.**
+  - On tidecloak-js `main-asgard-merge` the login otherwise returns to the current page. So the
+    clients now pass `redirectUri: <origin>/auth/redirect` (plus `silentCheckSsoRedirectUri` and
+    `pkceMethod: "S256"`), and ship `public/silent-check-sso.html`.
+  - The ASP.NET server already serves `index.html` at `/auth/redirect`. The app returns to `/` after
+    the code exchange.
+  - Not run in a browser by the pack (REQUIRES_RUNTIME_VALIDATION).
+- **Docs that taught `<origin>/*` were fixed:** `add-auth-nextjs-fresh`, `add-auth-nextjs-existing`,
+  `diagnose-broken-login`, `migrate-from-existing-auth`, and `tidecloak-bootstrap` (tenant routing).
+  `tidecloak-bootstrap` gains a "Browser (public) client settings" section. There is a new AP-94 and a
+  framework-matrix row.
+- **Discovery.** `tide-discover.sh` now checks coverage of `<app>/auth/redirect` (it compared the bare
+  origin before) and reports wildcard redirect URIs.
+- **Gates.** Every pack-created browser client must have exactly the two URIs, an exact web origin
+  and PKCE S256. The scaffold clients' init and `silent-check-sso.html` are checked, and the playbooks
+  are checked for wildcard advice.
+- **Unchanged and reported only:** the scaffold creates `_tide_<tag>.encrypt`/`.decrypt` (and
+  `_tide_encryptor`/`_tide_decryptor`) realm roles. The built-in contracts require them, while the
+  designer forbids realm roles starting `_tide` for app roles.
+
+**Also in 1.9.35: the earlier work from PR #77, below.**
+
+
+### Asgard .NET resynced to the new SDK
+
+`sources/asgard-sdk` was a May snapshot of the **0.1.0** API. Every .NET instruction in the pack
+described an SDK that no longer exists. It is re-vendored from asgard `main-asgard-merge` @ `ad6298f`.
+
+- **"Keep IGA OFF for asgard" is reversed.** Certificate enrollment *is* an IGA change request
+  (`REQUEST_REALM_CERT` + `REQUEST_SERVER_CERT`, in `tidecloak-iga-extensions`), and the vendor test
+  asserts an IGA-enabled realm. The playbook, status note, tidify gate and preflight now require IGA.
+- **`playbooks/protect-aspnet-core-asgard.md` rewritten** for `AddAsgard` + mTLS enrollment (no client
+  secret), `[RequireExchangeApproval]` (DPoP / Tide-secured), DPoP-only token exchange,
+  `Lock()` under a policy, and `TidecloakPolicyProvider`. It includes enrollment and approval steps, a
+  `realmCertificate` check (a committed CR is not proof), and a failure table keyed on
+  `Asgard-Exception`.
+- **Availability stated up front (GAP-075).** NuGet 0.1.0 is the old API (DLL inspected); the SDK
+  needs the private ORK source to build; no published `@tidecloak/js` answers the delegation
+  challenge (only tidecloak-js branch `main-asgard-merge`, via `IAMService.fetch`).
+- **GAP-076 / AP-91:** `tide-policy/find/{id}` is not realm-scoped, and on a non-IGA realm
+  `tide-policy/add` lets any authenticated user write a policy. Server-side admin checks are required.
+- **GAP-077:** Asgard logs exchanged access tokens and dokens to stdout. `DPoPModes.Allowed` can
+  serve a cached delegation to a Bearer replay (INFERRED); the pack prescribes `Required` only.
+- Canon updated: `framework-matrix` .NET section, `troubleshooting` T-23/T-24/T-25,
+  `tidecloak-endpoints` (`tide-server-identity`, `tide-policy`, delegated exchange), `invariants`
+  (Asgard's relay page still stale and now embedded), `concepts`, `tidify-compatibility`.
+- `notes/source-audit.md` gains the missing `sources/asgard-sdk/` section. EVAL-083 added.
+- GAP register status summary recounted from the rows (66 → 77).
+- **New tool `tide_asgard_scaffold`** — learned from the asgard examples StandardResourceDelegation and
+  LockingUserDataWithTide. It returns FINISHED files to write: a realm script (`clients` creates the
+  public frontend client, the `tide-mtls` backend client with token exchange, the access-token
+  **audience mapper** and app roles; `export` writes both adapter configs; `check` reads it all back,
+  including whether the mTLS vhost resolves), the ASP.NET server, and a vanilla or React frontend.
+  Feature blocks: `delegation` (act for the user) and `lock` (encrypt under a policy).
+  Improves on the examples:
+  - identity files pinned to an owner-only `.tide-identity/` (Asgard writes keys mode 644 into the
+    working dir — measured)
+  - admin-only policy deployment with a namespaced id (AP-91/GAP-076); no in-memory CR id
+  - server-side realm-role checks
+  - a build guard that fails when the linked tidecloak-js cannot answer the delegation challenge
+- **Two scenarios**: `aspnet-delegated-backend`, `aspnet-locked-user-data`. Routing needs a .NET signal
+  plus a capability signal, so "encrypt and share" still reaches `organisation-password-manager`, and a
+  plain ".NET login" goes to the playbook, without Next.js playbooks mixed in.
+- **Measured on the local stack** with a generated app: clients created pre-IGA are adopted and
+  auto-committed; export yields an `enrollment_token` and an Ed25519 `jwk`; first start files
+  REQUEST_REALM_CERT + REQUEST_SERVER_CERT, then after approval `Resource identity enrolled`; the mTLS
+  vhost accepts the enrolled certificate. The DPoP token is EdDSA with the backend in `aud`, and the
+  first delegated call returns the 401 challenge, whose signature verifies. Non-DPoP requests get
+  `400 invalid_request` (not 401). With `{realm}.client.localhost` in `/etc/hosts`, the delegated
+  call returned 200 with data fetched as the user. The exchanged token is bound to the backend
+  certificate: `cnf.x5t#S256` equals its SHA-256. **Delegation is verified end to end**; Lock is not
+  yet (it needs an enclave login for the Tide-secured level).
+- **Asgard's `UseTideSecuredDPoP` breaks login (measured in a browser).** The enclave applies its own
+  CSP to the relay page and runs the inline script only if it hashes to `sha256-utc6UrebuHOy…` (the
+  pack's known-good page). Asgard's embedded copy hashes to `sha256-Ke0Vypz6…`, so it is blocked and
+  login hangs at "verification". The scaffold now serves the known-good page itself, with
+  `Cache-Control: no-store` (the stale page was otherwise cached by the browser) and a startup
+  script-hash check. Its `style-src` allows the page's inline style. After the fix, a browser reached
+  Tide's sign-in with zero console errors. `tide_dpop_asset` also falls back to the scaffold's byte-identical copy.
+- **T-27: blocked enclave pop-up.** Learned from tidecloak-js `feat/popup-blocked-header` (`3e8560d`)
+  and heimdall `feat/popup-blocked-callback` (`8764332`, #102), both unreleased. When the enclave iframe
+  fails and the browser blocks the pop-up fallback, tidecloak-js shows a top-layer "Pop-ups are
+  currently blocked" bar; `registerPopupErrorCallback(cb)` replaces it (reach it via `IAMService._tc`).
+  Wired for the request and approval enclaves. Flagged on the Asgard lock path, which opens the enclave
+  after a 401 round-trip.
+- **Correction:** the delegation-capable tidecloak-js commit `6b8860b` is on branch
+  **`main-asgard-merge`**, not `main`. Fixed everywhere.
+- Shipping: the scaffold's dotfiles are stored as `npmrc`/`gitignore`, because npm never packs `.npmrc`.
+  Checked by running the tool against the packed tarball's content.
+### New scenario: relationship attestation (built-in contract, revision 3)
+
+**Revision 3 of `RelationshipAttestation:1`** (ork branch `default-relationship-attestation` @
+`e7e2cfdc`; not ork `main`) replaces the single `tideUserKey` param with a **subject**:
+`subjectType` `User` | `Group` | `Role` + `subjectId` (+ optional `clientId` for a client role).
+`User` matches the caller's key; `Group` matches the doken's `groups`, copied from the access token's
+claim named exactly **`groups`** (mandated); `Role` matches a realm or client role. One policy can
+now cover a whole team or function, and removing someone from the group or role takes their access
+(on their next credential refresh, INFERRED). Everything below was written against revision 2 and
+has been updated: scenario, manifest, roles, bootstrap (Group mapper step, Group rejection check),
+anti-patterns (AP-RA19–21), the `relationship.ts` template (`subject: { type, id, clientId? }`,
+typechecks against 0.13.21) and its README. Revision 3's subject checks are untested (GAP-078).
+
+**The `groups` mapper ships by default, before IGA.** Every pack realm template (shared, both
+Next.js templates, and the realm in `deploy-tidecloak-docker`) and the Asgard realm script (both
+clients) now declare it: claim name exactly `groups` (mandated), access token on, **full path on**
+(so `/clinic-a/nurses` and `/clinic-b/nurses` stay distinct). Because it is in the imported realm,
+enabling IGA attests it automatically. MEASURED on the local stack: realm from the shipped template →
+licensed → IGA on → the mapper was adopted (`ADOPT_PROTOCOL_MAPPER`, auto-approved, 258 committed,
+0 rejected) → an ORK-signed EdDSA token carried `groups: ["/clinic-a/nurses"]`. Also seen: the ORKs
+refuse to sign when any claim differs from the attested value (`'aud' does not match attested
+value`), which is why a mapper added after IGA needs approval first.
+
+**Every scenario now states how it uses the built-in contracts** (`builtin_contract` in each
+manifest): the password manager covers per-vault access for a member, team (`Group`) or org role
+(`Role`); attestation's `member-of` maps to a `Group` subject; encrypted-communication can store a
+room key under a `Group` policy (INFERRED design); iga-admin-governance approves the membership
+changes that `Group`/`Role` subjects turn into access; the signing scenarios still need a custom
+contract.
+
+**Asgard scaffold fix:** `SimpleTagBasedDecryption:1` (the scaffold default, on ork `main`) checks a
+realm role `_tide_<tag>.encrypt` for **every** tag. The scaffold tagged data `"<app> user data"` and
+never created that role, so its lock would have been refused. It now uses one space-free tag
+(`<app>-data`) and creates `_tide_<app>-data.encrypt` / `.decrypt`. New option
+`lockContract: "relationship"` builds the lock policy on `RelationshipAttestation:1` instead
+(subject `Role` = the app's user role). Canon's built-in contract tables list both encryption
+contracts with the roles they check.
+
+The original revision-2 entry follows.
+
+
+"Only the clinician assigned to this assessment can read it" had no good answer. The role-based
+sharing scenario opens the data to everyone holding a role; the attestation scenario signs a fact
+the server checks and gates no decryption. Both also lead to a custom contract, whose deployment is
+not self-service.
+
+- **Scenario `relationship-attestation`** (`reference-apps/relationship-attestation/`). One named
+  user may open one record's encrypted data, enforced by the network. It uses the ORK's built-in
+  `RelationshipAttestation:1` contract: a policy names the contract by id, a realm admin approves
+  the policy once in the enclave, and the contract then requires the caller to be the user the
+  policy names, to hold the realm role for the operation (`_tide_encryptor` to write,
+  `_tide_decryptor` to read) with the policy granting that same operation, and every item to carry the record id as
+  its only tag. The app writes, compiles and deploys no contract.
+- **Template `templates/relationship-attestation/`**: `relationship.ts` (`buildRelationshipPolicy`,
+  `signRelationshipPolicy`, `encryptForRecord`, `decryptForRecord`, `readSession`,
+  `describeRelationshipPolicy`) and a README with the five checks to run.
+- **Routing.** "assigned to an assessment", "per-record access", "caseload", "need to know" now
+  reach it. It does not take role-wide sharing from the password manager, or "attest that …" from
+  the attestation scenario; the attestation scenario now points here for facts that gate decryption.
+- **Existing scenarios check the built-in contract first.**
+  - `attestation` opens with a row-by-row verdict: `assigned` moves to the built-in contract;
+    `member-of` and `shared-with` do when a realm admin may be the one who grants; consent,
+    owner-issued and value-carrying statements still need the custom contract.
+  - `organisation-password-manager` gains a built-in path for per-member, per-vault access, beside
+    its role policies.
+  - Both scenarios' bootstrap sequences and role matrices open with the built-in path, including
+    read-only, contributor and intake-only grants.
+  - `policy-governed-signing`, `git-pr-signing-service` and `attested-provenance-registry` now say
+    plainly that no built-in contract covers signing, so they need a custom contract deployed by
+    the Tide team.
+  - The scenario index has a table of all eight, and the note shown on a custom-contract match
+    tells the agent to check the built-in contract first.
+- **Phase 0 of its bootstrap is "confirm the network has the contract".** A missing contract is a
+  stop, not a reason to write one (AP-RA01).
+
+What is and is not verified, as the scenario itself states: the contract's rules are read from the
+contract source (2026-10-13 revision) and covered by 56 unit tests. A live round passed on a local
+five-ORK test stack: three policies signed with no contract source attached, encrypt and decrypt
+round-tripped, and wrong-tag, two-tag, read-only-encrypt and write-only-decrypt requests were each
+refused with the contract's own message on every ORK. The checks on the caller (another user's
+policy; role removed) are unit-tested only. The helper template type-checks but was not the file
+that ran. The contract is not in every network yet.
+
+One measured behaviour is now a diagnostic and an anti-pattern (AP-RA18): a contract refusal reaches
+the app as `TIDE-TIDEJS-NET-THRESHOLD_FAILURE: Could not reach enough VVK ORKs`, with the contract's
+message in the error's `cause`. It is a refusal, not an outage.
+
+Gate: `test/relationship.test.mjs` (routing in both directions, the policy shape, the status table,
+the bootstrap's rejection checks, the helper's constants).
 ## 1.9.34 — Security: clear every advisory and upgrade the toolchain
 
 No behaviour change — this is a dependency and tooling release. `npm audit` now

@@ -9,8 +9,10 @@ const EXPECTED_TOOLS = [
   "tide_list", "tide_canon", "tide_playbook", "tide_skill", "tide_prompt",
   "tide_adapter", "tide_list_scenarios", "tide_scenario", "tide_scenario_manifest",
   "tide_scenario_roles", "tide_scenario_bootstrap", "tide_choose_scenario",
-  "tide_choose_playbook", "tide_security_analysis", "tide_hosting", "tide_gaps", "tide_blast_radius",
+  "tide_choose_playbook", "tide_security_analysis", "tide_hosting", "tide_discover",
+  "tide_gaps", "tide_blast_radius",
   "tide_branding", "tide_dpop_asset", "tide_onboarding", "tide_scaffold", "tide_doctor",
+  "tide_asgard_scaffold",
 ];
 const EXPECTED_PROMPTS = [
   "tide-build-app", "tide-secure-existing", "tide-build-from-scenario",
@@ -204,7 +206,7 @@ export async function run() {
   for (const f of listDir("skills")) await walk("tide_skill", { name: f });
   for (const f of listDir("adapters").filter((f) => f.endsWith(".md"))) await walk("tide_adapter", { name: f.replace(/\.md$/, "") });
   for (const f of listDir("prompts").filter((f) => f.endsWith(".md"))) await walk("tide_prompt", { name: f.replace(/\.md$/, "") });
-  for (const sc of listDir("reference-apps").filter((n) => !n.endsWith(".md"))) {
+  for (const sc of listDir("reference-apps").filter((n) => !n.endsWith(".md") && !n.startsWith("_"))) {
     for (const tool of ["tide_scenario", "tide_scenario_bootstrap", "tide_scenario_roles", "tide_scenario_manifest"]) await walk(tool, { name: sc });
   }
   for (const tool of ["tide_security_analysis", "tide_blast_radius", "tide_hosting", "tide_dpop_asset", "tide_branding", "tide_onboarding", "tide_gaps"]) await walk(tool, {});
@@ -256,7 +258,7 @@ export async function run() {
     ["tide_playbook", { name: "deploy-tidecloak-docker" }],
     ["tide_playbook", { name: "provision-tidecloak-skycloak" }],
     ["tide_playbook", { name: "initialize-admin-and-link-account" }],
-    ...listDir("reference-apps").filter((n) => !n.endsWith(".md")).map((n) => ["tide_scenario_bootstrap", { name: n }]),
+    ...listDir("reference-apps").filter((n) => !n.endsWith(".md") && !n.startsWith("_")).map((n) => ["tide_scenario_bootstrap", { name: n }]),
   ];
   for (const [tool, args] of setupResponses) {
     const res = await callTool(client, tool, args);
@@ -271,6 +273,96 @@ export async function run() {
   }
   r = await callTool(client, "tide_playbook", { name: "protect-api-nextjs" });
   c.ok("a playbook that sets up no realm does not carry the ask", !/BEFORE ANY TIDE REALM IS SET UP/.test(r.text));
+
+  // --- Asgard (.NET) scaffold: the tool must EMIT a working app shape, not describe one ---
+  r = await callTool(client, "tide_asgard_scaffold", { appName: "Payroll Portal", features: ["delegation", "lock"] });
+  const sc = r.text;
+  const programCs = (/### `PayrollPortal\.Server\/Program\.cs`\n\n```csharp\n([\s\S]*?)\n```/.exec(sc) ?? [])[1] ?? "";
+  c.ok("asgard scaffold returns files", !r.isError && /### `Payroll Portal|### `PayrollPortal\.Server\/Program\.cs`/.test(sc));
+  c.ok("asgard scaffold: realm script creates the audience mapper on the ACCESS token",
+       /oidc-audience-mapper/.test(sc) && /"access\.token\.claim":"true"/.test(sc));
+  c.ok("asgard scaffold: backend is tide-mtls with token exchange, no secret",
+       /clientAuthenticatorType:"tide-mtls"/.test(sc) && /standard\.token\.exchange\.enabled/.test(sc) && !/credentials\.secret|client_secret/.test(sc));
+  // Pinned values changed with asgard 12a4591: the old registration (GetEd25519IssuerKey + WithDPoP(DPoPModes) +
+  // AddAsgard(config, ResourceAuthenticationMode)) no longer compiles. These pin the NEW API.
+  c.ok("asgard scaffold: server wires AddAsgard + RequireTokenBinding(DPoP) + exception handler (asgard 12a4591)",
+       /builder\.AddAsgard\(options => [^\n]*\)\s*\n\s*\.RequireTokenBinding\(options => options\.SupportBindings = Binding\.DPoP\)/.test(programCs) &&
+       /using Tide\.Asgard\.AspNetCore\.Authentication\.SetupHelpers;/.test(programCs) &&
+       /app\.UseExceptionHandler\(\)/.test(sc) && /GetBytes\("payroll-portal-web"\)/.test(sc) &&
+       !/app\.UseTideSecuredDPoP\(|app\.UseTide_over_DPoP\(/.test(programCs));
+  c.ok("asgard scaffold: Program.cs never uses the removed/old API, a secret, or an unbound mode",
+       programCs.length > 500 &&
+       !/AddTokenExchange|ClientSecret|DPoPModes|WithDPoP|GetEd25519IssuerKey|ResourceAuthenticationMode|GetApplicationAccessToken|ApprovalRequirement\.(DPoP|TideSecuredDPoP)|Tide\.Asgard\.AspNetCore\.DPoP|options\.SupportBindings = 0/.test(programCs));
+  c.ok("asgard scaffold: identity paths are written under Asgard: (12a4591 ignores Keycloak:), never Keycloak:",
+       /builder\.Configuration\[\$"Asgard:\{key\}"\] \?\?= Path\.Combine\(identityDir, file\)/.test(programCs) &&
+       !/Configuration\[\$"Keycloak:\{key\}"\]/.test(programCs) &&
+       /"identity_key_path"[\s\S]{0,200}"certificate_request_path"/.test(programCs));
+  c.ok("asgard scaffold: acts for the user via ExchangeContextTokenForApplicationToken",
+       /asgard\.ExchangeContextTokenForApplicationToken\(\)/.test(programCs));
+  c.ok("asgard scaffold: csproj references no separate DPoP project",
+       /Tide\.Asgard\.AspNetCore\.Authentication\.csproj/.test(sc) && !/Tide\.Asgard\.AspNetCore\.DPoP\.csproj/.test(sc));
+  c.ok("asgard scaffold: server-side role checks on lock + admin-only policy deployment (AP-91)",
+       /HasRealmRole\("payroll-portal-admin"\)/.test(sc) && /HasRealmRole\("payroll-portal-user"\)/.test(sc));
+  // Asgard 4f41371 moved the options into Lock(...) and added Unlock(...).
+  c.ok("asgard scaffold: lock uses CreateLockContext().UsePolicy(..).Lock(options), never the removed CreateLockContext(options)",
+       /asgard\.CreateLockContext\(\)\.UsePolicy\(policy\.Id\)\.Lock\(options\)/.test(programCs) && !/CreateLockContext\(options\)/.test(programCs));
+  c.ok("asgard scaffold: unlock endpoint is Tide-secured, role-checked, uses the lock tag and decodes PlainText.Span",
+       /RequireExchangeApproval\(ApprovalRequirement\.TideEnabled\)\][^\n]*\n\s*\[HttpPost\("unlock"\)\]/.test(programCs) &&
+       /\.Unlock\(options\)/.test(programCs) && /Tags = \["payroll-portal-data"\][\s\S]{0,200}\.Unlock\(/.test(programCs) &&
+       /PlainText\.Span/.test(programCs) && (programCs.match(/HasRealmRole\("payroll-portal-user"\)/g) ?? []).length >= 2);
+  c.ok("asgard scaffold: lock policy serves both encryption and decryption",
+       /UseForEncyption\(\)/.test(programCs) && /UseForDecryption\(\)/.test(programCs));
+  c.ok("asgard scaffold: the page offers Unlock and no longer says Asgard has no unlock",
+       /\/api\/unlock/.test(sc) && !/no unlock/i.test(sc));
+  c.ok("asgard scaffold: locking uses the Tide-secured delegation level",
+       /RequireExchangeApproval\(ApprovalRequirement\.TideEnabled\)\][^\n]*\n\s*\[HttpPost\("lock"\)\]/.test(sc));
+  c.ok("asgard scaffold: policy deployment and delegation use the Basic level",
+       /RequireExchangeApproval\(ApprovalRequirement\.Basic\)\]\s*\n\s*\[HttpPost\("admin\/lock-policy"\)\]/.test(programCs) &&
+       /RequireExchangeApproval\(ApprovalRequirement\.Basic\)\][^\n]*\n\[ApiController\]\n\[Route\("api\/delegated"\)\]/.test(programCs));
+  c.ok("asgard scaffold: identity pinned to an owner-only folder, secrets gitignored",
+       /\.tide-identity/.test(sc) && /UnixFileMode\.UserRead/.test(sc) && /appsettings\.Tide\.json\n/.test(sc));
+  c.ok("asgard scaffold: frontend calls through IAMService.fetch and guards the tidecloak-js build",
+       /IAMService\.fetch\(/.test(sc) && /node check-tidecloak-js\.mjs && vite build/.test(sc) && /Resource-Delegation-Key/.test(sc));
+  c.ok("asgard scaffold: the tidecloak-js guard requires the 12a4591 protocol (>= fd6c41f) and refuses the old header",
+       /\(\?<!DPoP\)DelegationProofNotFound/.test(sc) && /DPoP-Resource-Delegation/.test(sc) && />= fd6c41f/.test(sc) &&
+       !/>= 6b8860b/.test(sc));
+  c.ok("asgard scaffold: states the never-AddAsgard-without-RequireTokenBinding rule",
+       /without `\.RequireTokenBinding\(\.\.\.\)`, or with `SupportBindings = 0`/.test(sc));
+  c.ok("asgard scaffold: states availability caveats up front", /GAP-075/.test(sc) && /main-asgard-merge/.test(sc) && /IGA enabled/.test(sc));
+  c.ok("asgard scaffold: emits public/silent-check-sso.html and a PKCE-S256, exact-redirect frontend client",
+       /### `payroll-portal\.client\/public\/silent-check-sso\.html`/.test(sc) && /"pkce\.code\.challenge\.method":"S256"/.test(sc) &&
+       /redirectUri: `\$\{location\.origin\}\/auth\/redirect`/.test(sc) && !/\$o\+"\/\*"/.test(sc));
+  c.ok("asgard scaffold: no feature markers or placeholders leak", !/\[\/?(delegation|lock)\]|__[A-Z_]+__/.test(sc));
+
+  // SimpleTagBasedDecryption checks _tide_<tag>.encrypt per tag; the scaffold must create that role.
+  c.ok("asgard scaffold (default tag-roles): one space-free tag and its _tide_<tag>.encrypt role is created",
+       /Tags = \["payroll-portal-data"\]/.test(sc) && /REALM_ROLES="[^"]*_tide_payroll-portal-data\.encrypt/.test(sc) && /SimpleTagBasedDecryption:1/.test(programCs));
+  r = await callTool(client, "tide_asgard_scaffold", { appName: "Payroll Portal", features: ["lock"], lockContract: "relationship" });
+  const rel = (/### `PayrollPortal\.Server\/Program\.cs`\n\n```csharp\n([\s\S]*?)\n```/.exec(r.text) ?? [])[1] ?? "";
+  // Pinned value updated at the origin/main merge: RelationshipAttestation:1 is on ORK main (c69fc4f6), so the
+  // old "branch-only" caveat became an ORK-main availability statement.
+  c.ok("asgard scaffold (relationship): RelationshipAttestation params, _tide_encryptor role, ORK-main availability",
+       /"RelationshipAttestation:1"/.test(rel) && /AddParameter\("subjectType", "Role"\)/.test(rel) && /AddParameter\("subjectId", "payroll-portal-user"\)/.test(rel) &&
+       /AddParameter\("roles", "\[\\"_tide_encryptor\\",\\"_tide_decryptor\\"\]"\)/.test(rel) && /REALM_ROLES="[^"]*_tide_encryptor _tide_decryptor"/.test(r.text) &&
+       /ORK `main` since `c69fc4f6`/.test(r.text) && !/default-relationship-attestation/.test(r.text) && !/\[\/?lock-(relationship|tag-roles)\]/.test(r.text));
+  r = await callTool(client, "tide_asgard_scaffold", { appName: "Payroll Portal", features: ["lock"], frontend: "react" });
+  c.ok("asgard scaffold: unselected feature is removed", !/DelegatedController|\/api\/delegated/.test(r.text) && /App\.jsx/.test(r.text));
+
+  // --- Routing: .NET requests reach the Asgard scenarios; non-.NET ones do not ---
+  const route = async (s) => (await callTool(client, "tide_choose_scenario", { situation: s })).text;
+  c.ok("routes .NET act-on-behalf -> aspnet-delegated-backend",
+       /Best scenario match: aspnet-delegated-backend/.test(await route("our ASP.NET Core API needs to call the payroll service on behalf of the user")));
+  c.ok("routes .NET server-side encryption -> aspnet-locked-user-data",
+       /Best scenario match: aspnet-locked-user-data/.test(await route("C# backend that encrypts medical notes before storing them in the database")));
+  c.ok("browser sharing still routes to organisation-password-manager",
+       /Best scenario match: organisation-password-manager/.test(await route("encrypt user data and share it with chosen recipients")));
+  c.ok("non-.NET token exchange does not hit an Asgard scenario",
+       !/Best scenario match: aspnet/.test(await route("our Next.js backend should do token exchange to a downstream service")));
+  r = await callTool(client, "tide_choose_playbook", { situation: "add tide login to my asp.net core web api" });
+  c.ok("plain .NET login -> protect-aspnet-core-asgard, no Next.js playbooks",
+       /protect-aspnet-core-asgard/.test(r.text) && !/-nextjs/.test(r.text));
+  r = await callTool(client, "tide_list_scenarios");
+  c.ok("shared _asgard-scaffold is not listed as a scenario", !/_asgard-scaffold/.test(r.text) && /aspnet-locked-user-data/.test(r.text));
 
   // --- Graceful error handling ---
   r = await callTool(client, "tide_canon", { name: "definitely-not-a-real-canon-file" });

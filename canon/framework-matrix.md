@@ -1227,6 +1227,7 @@ Same file as React/Next.js:
 | **DPoP verification** | API routes | Express middleware | N/A (client-only) | VERIFIED (keylessh) |
 | **CSP setup** | `next.config.js` headers | Express `helmet()` | HTML meta tag | VERIFIED (keylessh) |
 | **Silent SSO** | `public/silent-check-sso.html` | `public/silent-check-sso.html` | `public/silent-check-sso.html` | VERIFIED |
+| **Client registration** | Exact `<origin>/auth/redirect` + `<origin>/silent-check-sso.html`, PKCE S256 | Same | Same | VERIFIED (SDK defaults; `canon/tidecloak-bootstrap.md`, AP-94) |
 | **Route protection** | Middleware (UI only) | React Router guards (UI only) | Manual checks (UI only) | VERIFIED |
 | **API protection** | `verifyTideJWT()` in routes | `requireAuth()` middleware | Server-side separate | VERIFIED (keylessh) |
 
@@ -1312,48 +1313,85 @@ Every Tide-enabled app must have a working page at its configured `redirectUri`.
 
 ## .NET / ASP.NET Core (via asgard)
 
-ASP.NET Core APIs integrate with TideCloak through the **Tide.Asgard.AspNetCore** SDK rather than stock `Microsoft.AspNetCore.Authentication.OpenIdConnect`. The asgard SDK supplies the EdDSA `SignatureProvider` (Microsoft.IdentityModel.Tokens does not ship EdDSA) and an OAuth 2.0 Token Exchange client tuned for Tidecloak.
+ASP.NET Core APIs integrate with TideCloak through the **Asgard** SDK, not stock
+`Microsoft.AspNetCore.Authentication.OpenIdConnect`. Asgard supplies EdDSA validation (stock
+`Microsoft.IdentityModel.Tokens` has none, T-23), DPoP proof checks, an mTLS **resource identity** for
+the backend, user-approved **resource delegation**, DPoP token exchange, and policy-governed **locking**
+on the Tide network.
 
-Out of scope for the current pack priority (Next.js > React > Vanilla per [AGENTS.md](../AGENTS.md)). This section exists so an agent asked about C# / ASP.NET Core routes the work to the right playbook instead of inventing OIDC wiring.
+Out of scope for the current pack priority (Next.js > React > Vanilla per [AGENTS.md](../AGENTS.md)).
+This section exists so an agent asked about C# / ASP.NET Core routes to the right playbook instead of
+inventing OIDC wiring.
+
+> **Availability (2026-11-30):** the API below is on asgard **`main` @ `a77fd5a`** (`main-asgard-merge`
+> merged in on 2026-11-09) and in **NuGet `Tide.Asgard.AspNetCore.Authentication` 0.1.1**, which bundles
+> the ORK client, so it no longer needs the private ORK source. It still needs tidecloak-js
+> `main-asgard-merge` `>= fd6c41f` (no published `@tidecloak/js` answers its delegation challenge), and
+> ORK and TideCloak from the same generation. NuGet 0.1.0 is the old API. Treat it as early access
+> (GAP-075). VERIFIED (source and package contents); 0.1.1 not yet measured by the pack.
 
 ### Packages
 
 | Package | Source | Purpose | Status |
 |---------|--------|---------|--------|
-| `Tide.Asgard.AspNetCore.Authentication` (v0.1.0) | `github.com/tide-foundation/asgard` — consume via `<ProjectReference>` until NuGet publication is verified | JWT bearer wiring, Ed25519 issuer-key extraction (`Utils.GetEd25519IssuerKey`), Token Exchange client (`AddTokenExchange`, `ITokenExchangeService`) | VERIFIED |
-| `Tide.Asgard.Core` (v0.1.0) | Same repo | EdDSA `SignatureProvider` / `SecurityKey` on top of `Microsoft.IdentityModel.Tokens 8.15.0` and `BouncyCastle.Cryptography 2.6.2` | VERIFIED |
-| `Tide.Asgard.AspNetCore.DPoP` | Same repo, no `<PackageId>` | DPoP proof-validation primitives. Validator is implemented (~540 lines), but `.WithDPoP(...)` registration is commented out at HEAD | OBSERVED_PATTERN |
+| `Tide.Asgard.AspNetCore.Authentication` | asgard `main` (>= `a77fd5a`) as `<ProjectReference>`, or **NuGet 0.1.1** (2026-11-19, new API, ORK client bundled; not yet measured by the pack). NuGet 0.1.0 is the OLD API | `AddAsgard` + `RequireTokenBinding` (EdDSA, DPoP and mTLS token binding), `IAspAsgardService` (lock and unlock, `ExchangeContextTokenForApplicationToken`, `GetHttpClient(id)`), `RequireExchangeApproval`, `ITokenExchangeService`, `TidecloakPolicyProvider`, `UseTide_over_DPoP` | VERIFIED (source @ `a77fd5a`) |
+| `Tide.Asgard.Core` | Same repo | EdDSA provider, `PolicyBuilder`, `IAsgardCache`, `AsgardException` | VERIFIED (source) |
+| `Ork.Clients`, `Ork.Models` | `tide-foundation/ork` (not public); bundled inside NuGet 0.1.1 | Tide network client used for locking and unlocking (`>= 70e0c77f` for `Lock(options)`/`Unlock`) | VERIFIED dependency |
+
+There is no separate `Tide.Asgard.AspNetCore.DPoP` project any more. It merged into the main project
+at `75ee91b`.
 
 ### Wiring (canonical form)
 
-Use the README form, not the Example's `Program.cs` — the Example has the `IssuerSigningKey` line commented out:
-
 ```csharp
-builder.Services.AddKeycloakWebApiAuthentication(builder.Configuration, options =>
-{
-    options.RequireHttpsMetadata = false;
-    options.TokenValidationParameters.IssuerSigningKey =
-        Utils.GetEd25519IssuerKey(builder.Configuration);
-});
+using Tide.Asgard.AspNetCore.Authentication;
+using Tide.Asgard.AspNetCore.Authentication.SetupHelpers;
 
-builder.Services.AddTokenExchange(builder.Configuration); // optional, RFC 8693
+// identity files: Asgard:identity_key_path / tide_key_path / certificate_path / root_ca_path /
+// certificate_request_path, in an owner-only folder (NOT under Keycloak: - ignored there)
+builder.AddAsgard(o => o.RequireHttpsMetadata = !builder.Environment.IsDevelopment())
+    .RequireTokenBinding(o => o.SupportBindings = Binding.DPoP);   // Binding.mTLS for backend-only services
+builder.Services.AddProblemDetails();
+// app: UseExceptionHandler() -> serve the KNOWN-GOOD tide_dpop_auth.html at /tide_dpop/iss/{hex}/aud/{hex}/
+//      (no-store) -> UseAuthentication(). UseTide_over_DPoP failed the enclave CSP hash at ad6298f; from
+//      8b5d81b it ships the same known-good page with a matching CSP, but that is not measured yet.
 ```
 
-`appsettings.json` must put the backend client's adapter config under a section literally named `Keycloak` — the section name is hardcoded in `Keycloak.AuthServices` and in `AddTokenExchange(IConfiguration)`.
+- **Never `AddAsgard()` without `.RequireTokenBinding(...)`, never `SupportBindings = 0`.** That
+  accepts unbound, replayable bearer tokens (AP-93).
+- The **backend** client's whole adapter config goes under `Keycloak`, or in the `TIDECLOAK_JSON` env
+  var. That client uses the `tide-mtls` authenticator. There is no secret; `enrollment_token`
+  bootstraps the certificate.
+- **IGA is required.** Certificate issuance files `REQUEST_REALM_CERT` + `REQUEST_SERVER_CERT` change
+  requests.
+- Roles: `AddKeycloakAuthorization(builder.Configuration)` with `RequireRealmRoles` or
+  `RequireResourceRoles`, or `EnableRolesMapping` for `[Authorize(Roles=...)]`.
+- Browser side: `IAMService.fetch` from tidecloak-js branch `main-asgard-merge` (`>= fd6c41f`, built)
+  answers the delegation 401. Not in `main`, and not in any published `@tidecloak/js`. Older builds
+  speak the pre-`12a4591` protocol and loop on 401.
 
 ### What the SDK does NOT do
 
-- **Policy / contract signing or testing.** The TypeScript `asgard-tide` npm package (different artifact, same repo) handles wire-format models. There is no C# equivalent in the .NET SDK.
-- **Forseti contract enforcement.** Forseti contracts run as C# inside the ORK sandbox, not in your .NET API. See [custom-contracts.md](custom-contracts.md).
-- **Browser DPoP** is plumbed but not active. `useDPoP` on the SPA crashes Token Exchange (the DPoP path throws `NotImplementedException`).
+- **Unlock without a check of yours.** `Unlock(UnlockOptions)` decrypts on the backend once the ORKs
+  agree. Gate the endpoint with your own role check, and return the plaintext only to that caller.
+- **Authorization.** `[Authorize]` and `[RequireExchangeApproval]` authenticate and capture consent.
+  Role checks are yours.
+- **Start a chain without a user.** Delegation starts from a browser user's DPoP-bound token. A backend
+  can call another Asgard backend for that user (`GetHttpClient(id)`, mTLS). A backend reached over
+  mTLS cannot itself exchange, lock or unlock: VERIFIED (`TokenExchangeService.cs:52-59`; TideCloak
+  answers a certificate-bound subject token with 501).
+- **Forseti contract enforcement.** Contracts run on the ORKs. See [custom-contracts.md](custom-contracts.md).
+- **Policy/contract wire models in TypeScript.** That is the separate `asgard-tide` npm package.
 
 ### Full procedure
 
-See [playbooks/protect-aspnet-core-asgard.md](../playbooks/protect-aspnet-core-asgard.md).
+See [playbooks/protect-aspnet-core-asgard.md](../playbooks/protect-aspnet-core-asgard.md) and
+[notes/asgard-dotnet-current-status.md](../notes/asgard-dotnet-current-status.md).
 
 ### Status note
 
-PUC-092, PUC-093, PUC-094, PUC-095 in `notes/pack-update-candidates.md` planned ASP.NET Core docs around stock OpenIdConnect middleware. The asgard SDK supersedes those plans for the JWT-validation and token-exchange paths. The playbook references that supersession explicitly.
+PUC-092 to PUC-095 in `notes/pack-update-candidates.md` planned ASP.NET Core docs around stock
+OpenIdConnect middleware. Asgard supersedes those plans.
 
 ---
 
@@ -1370,8 +1408,8 @@ PUC-092, PUC-093, PUC-094, PUC-095 in `notes/pack-update-candidates.md` planned 
 | `heimdall-tide` | 0.14.17 | Policy signing, BasicCustomRequest |
 | `@tideorg/js` | 0.14.17 | Models, Contracts (Forseti) |
 | `asgard-tide` | 0.14.17 | Vendor validation |
-| `Tide.Asgard.AspNetCore.Authentication` (.NET) | 0.1.0 | ASP.NET Core JWT bearer + Token Exchange. NuGet publication unverified — consume via `<ProjectReference>` from `github.com/tide-foundation/asgard`. See [.NET / ASP.NET Core](#net--aspnet-core-via-asgard). |
-| `Tide.Asgard.Core` (.NET) | 0.1.0 | EdDSA `SignatureProvider` for `Microsoft.IdentityModel.Tokens`. Same repo, same caveat. |
+| `Tide.Asgard.AspNetCore.Authentication` (.NET) | asgard `main` @ `a77fd5a` or NuGet 0.1.1 (with tidecloak-js `>= fd6c41f`, ORK client `>= 70e0c77f`) | DPoP/mTLS token binding, mTLS identity, delegation (browser → backend → backend), token exchange, locking and unlocking. NuGet 0.1.0 is the OLD API — do not use. `<ProjectReference>` only; needs ORK source. See [.NET / ASP.NET Core](#net--aspnet-core-via-asgard). |
+| `Tide.Asgard.Core` (.NET) | same | EdDSA provider, `PolicyBuilder`. Same repo, same caveat. |
 
 All Tide packages are pre-1.0. Pin to exact versions in templates. See [canon/version-policy.md](version-policy.md) for the full version policy.
 

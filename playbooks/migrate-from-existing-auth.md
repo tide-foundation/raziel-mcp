@@ -19,7 +19,8 @@ Replace your current identity provider with TideCloak while keeping standard OID
 >
 > Known blockers, VERIFIED: Node **`jsonwebtoken`** has no EdDSA support at all (its allowlist is
 > `HS*/RS*/ES*/PS*`); **`jwks-rsa`** pairs remote-JWKS fetching with RS256; stock .NET
-> **`Microsoft.IdentityModel.Tokens`** ships no EdDSA (T-23 — `Tide.Asgard.Core` exists to supply it).
+> **`Microsoft.IdentityModel.Tokens`** ships no EdDSA (T-23 — `Tide.Asgard.Core` exists to supply it;
+> `builder.AddAsgard(...).RequireTokenBinding(...)` wires it at asgard `>= 12a4591`).
 > An `algorithms: ['RS256']` pin also rejects a perfectly good token — **repin to EdDSA, never unpin**
 > (SG-13).
 >
@@ -28,7 +29,7 @@ Replace your current identity provider with TideCloak while keeping standard OID
 > products — test the real deployment with a real EdDSA token.
 >
 > Full gate, including the non-EdDSA constraints (no headless/service-account identity, browser-only
-> signing, DPoP wiring, adapter JWKS, the `/auth/redirect` handler, asgard+IGA):
+> signing, DPoP wiring, adapter JWKS, the `/auth/redirect` handler, asgard .NET availability):
 > **[canon/tidify-compatibility.md](../canon/tidify-compatibility.md)**. Classify the app **FULLY /
 > PARTIALLY / NOT TIDIFIABLE** and say why. A partial migration is a fine outcome; presenting it as
 > complete is not.
@@ -224,7 +225,7 @@ both halves (AP-82).
 
 **Cause**: The redirect URI your application sends does not match any URI registered in TideCloak.
 
-**Fix**: In TideCloak admin console: Clients -> {your-client} -> Settings -> Valid Redirect URIs. Add all URIs your application uses (including `http://localhost:*` for development).
+**Fix**: In TideCloak admin console: Clients -> {your-client} -> Settings -> Valid Redirect URIs. Add the exact URIs your application uses: `<origin>/auth/redirect` and `<origin>/silent-check-sso.html` for each origin, development included. Do not use wildcards such as `http://localhost:*` or `/*` (AP-94).
 
 ---
 

@@ -1,0 +1,70 @@
+# ASP.NET Delegated Backend — Scenario Manifest
+
+id: aspnet-delegated-backend
+title: ASP.NET Backend Acting On The User's Behalf
+category: server-delegation
+description: An ASP.NET Core backend that, with the user's signed approval, exchanges their token for one bound to its own mTLS certificate and calls TideCloak or another service as the user (Asgard resource delegation)
+
+frameworks:
+  - aspnet
+
+core_patterns:
+  - asgard
+  - aspnet
+  - dotnet
+  - delegation
+  - token-exchange
+  - mtls
+  - dpop
+  - audience-mapper
+  - iga
+
+match_keywords:
+  - asp.net
+  - aspnet
+  - .net backend
+  - dotnet backend
+  - c# backend
+  - c# api
+  - asgard
+  - on behalf of the user
+  - on the user's behalf
+  - on behalf of a user
+  - acts for the user
+  - act as the user
+  - backend calls as the user
+  - delegate to the backend
+  - resource delegation
+  - token exchange
+  - downstream service
+  - service to service
+  - agent acting for a user
+  - mtls backend
+
+bootstrap_required: true
+requires_admin_preapproval: true
+requires_iga: true
+requires_e2ee: false
+signing_mode: none
+
+default_roles:
+  - _tide_enabled
+
+policy_roles: []
+
+default_playbooks:
+  - start-tidecloak-dev
+  - bootstrap-realm-from-template
+  - initialize-admin-and-link-account
+  - protect-aspnet-core-asgard
+
+scaffold_tool: tide_asgard_scaffold (features ["delegation"])
+reference_example: sources/asgard-sdk/aspnet/Tide.Asgard.AspNetCore/Examples/StandardResourceDelegation
+
+discriminating_question: Is the backend ASP.NET Core (.NET), and does it need to act AS the logged-in user (call TideCloak or another service with the user's authority)? If the backend only checks the user's token, use protect-aspnet-core-asgard alone. If it encrypts user data, use aspnet-locked-user-data.
+valid_only_when: The caller is a browser using tidecloak-js (delegation is signed by the browser's DPoP key). Not for CLIs, cron jobs, or service accounts.
+
+notes: Availability is branch-only (GAP-075) — asgard main-asgard-merge, ORK source to build, tidecloak-js main-asgard-merge for the browser. IGA is required. The exchanged token is bound to the backend's certificate (cnf x5t#S256) and only works through Asgard's "Tidecloak" mTLS client.
+
+# The ORK's built-in RelationshipAttestation contract - see scenario.md
+builtin_contract: none   # delegation encrypts nothing; see aspnet-locked-user-data

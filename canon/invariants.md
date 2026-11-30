@@ -610,9 +610,18 @@ scripts/check-dpop-asset.sh .        # hashes every copy under a tree, flags sta
   asset; their rewrite wiring is REQUIRES_RUNTIME_VALIDATION.
 - If two dev servers compete for port **3000**, one silently serves the other's `public/` — producing
   this exact symptom from an unrelated project's stale copy. Give each Tide app a distinct dev port.
-- The vendor's own ASP.NET SDK ships a stale variant (7195 bytes) at
-  `Tide.Asgard.AspNetCore.DPoP/Views/tide_dpop_auth.html` and
-  `Tide.Asgard.AspNetCore.Example/Resources/tide_dpop_auth.html` — vendor-side fix needed (GAP-068).
+- The vendor's own ASP.NET SDK ships a stale variant (7195 bytes, sha256 `2b021dc2…5561f`) at
+  `Tide.Asgard.AspNetCore/DPoP/Views/tide_dpop_auth.html` (it was `Tide.Asgard.AspNetCore.DPoP/Views/`
+  before asgard `75ee91b`) and `Tide.Asgard.AspNetCore.Example/Resources/tide_dpop_auth.html` —
+  vendor-side fix needed (GAP-068). **Fixed in the SDK at asgard `8b5d81b`** (on `main`, NuGet 0.1.1): the
+  embedded `DPoP/Views/` page is now the known-good 9120-byte page. The `Example/Resources/` copy is still
+  the stale variant. Re-checked 2026-10-21 at asgard `12a4591`: same bytes, and
+  `UseTide_over_DPoP` (formerly `UseTideSecuredDPoP`) serves it from an embedded resource. MEASURED in
+  a browser at `ad6298f` (not re-measured at `12a4591`): the enclave pins the relay page's inline-script hash through
+  CSP (`sha256-utc6UrebuHOy…` = the known-good page). Asgard's copy (`sha256-Ke0Vypz6…`) is blocked
+  outright, and login hangs at "verification" — not just the pop-up fallback. ASP.NET apps must serve
+  the known-good page themselves, with `Cache-Control: no-store` (the scaffold does). Do not copy
+  Asgard's page into any app.
 
 VERIFIED (LEARNINGS-music-license-001 L-03/L-04/L-08; asgard-sdk copies found 2026-08-07). AP-62, GAP-068.
 

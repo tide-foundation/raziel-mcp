@@ -894,6 +894,12 @@ const plaintext = await iam.doDecrypt([{ encrypted: ciphertext, tags: ['medical'
 // Server stores and serves only ciphertext
 ```
 
+**Scope**: this is about data the product promises is end-to-end encrypted. Asgard `Unlock()` (an
+ASP.NET backend that locks on write and unlocks on read) is a different, server-trusted design: the
+backend sees the plaintext at both ends, and the ORKs gate each unlock by policy and caller. Choose it
+only when the server is allowed to see the data; never sell it as E2EE.
+(`playbooks/protect-aspnet-core-asgard.md` Step 8b.)
+
 **Related**: Invariants I-11, AP-04, AP-16, [Concepts](concepts.md#threshold-e2ee-hermetic-e2ee)
 
 ---
@@ -1667,6 +1673,11 @@ The org is `tideorg`, not `tidecloak`. And `tidecloak-dev` is the only image thi
 | AP-88 | Medium | **HIGH** | **Hard** — the regenerated file reviews as correct; only the hash disagrees |
 | AP-89 | Medium | **CRITICAL** | **Hard** — it looks like a stuck bootstrap, not a broken quorum |
 | AP-90 | High | **HIGH** | **Hard** — the realm works; nothing shows that nobody agreed to anything |
+| AP-91 | Medium | **HIGH** | **Hard** — the policy endpoint answers 200 for everyone; nothing fails until someone abuses it |
+| AP-92 | Low | **CRITICAL** | Medium — the change request approves cleanly; sign-in fails afterwards for everyone |
+| AP-93 | **CRITICAL** | Low | **Hard** — every request works; nothing shows the binding is not checked |
+| AP-94 | **HIGH** | Low | **Hard** — login works perfectly; the gap only shows when someone abuses it |
+| AP-95 | Medium | **HIGH** | Medium — every request approves cleanly; backends then distrust each other or wait forever |
 
 > AP-38 through AP-59 predate this table and are not classified here. Treat the omission as a known
 > gap in this section, not as an assessment of low severity.
@@ -2999,7 +3010,7 @@ verifier changes; the realm cannot.**
 |---|---|---|
 | Node `jsonwebtoken` | **NO** | allowlist is `HS*/RS*/ES*/PS*`; zero occurrences of `EdDSA`/`ed25519` in the shipped bundle |
 | Node `jwks-rsa` | n/a — **remote** JWKS + RS256 | violates I-04/AP-01 as well |
-| .NET `Microsoft.IdentityModel.Tokens` | **NO** | T-23; `Tide.Asgard.Core` ships an EdDSA `SignatureProvider` precisely because the stock stack lacks one |
+| .NET `Microsoft.IdentityModel.Tokens` | **NO** | T-23; `Tide.Asgard.Core` ships an EdDSA `SignatureProvider` precisely because the stock stack lacks one. Since asgard `12a4591` (still at `a77fd5a`), `builder.AddAsgard(...)` wires the Ed25519 key itself; `GetEd25519IssuerKey()` is internal now |
 | Node `jose` | yes | the path the pack prescribes |
 
 Two failure modes, and the second is sneakier: **no Ed25519 implementation** (everything 401s), or a
@@ -3521,3 +3532,186 @@ TIDE_LICENSE_EMAIL=<their email> TIDE_TERMS_ACCEPTED=yes npm run init
 
 **Related:** AP-85 (never invent an email for a user), AP-87 (decisions that are the user's, made by
 the agent and reported afterwards).
+
+---
+
+## AP-91: Treating Asgard's Policy Endpoints as Protected by TideCloak
+
+**Severity: High. Blast radius: who may lock data, and under which rules, is decided by any logged-in
+user.**
+
+`TidecloakPolicyProvider.AddPolicyWithChangeRequest` posts to `POST /realms/{realm}/tide-policy/add`.
+TideCloak checks only that a Bearer token is valid. There is no role check.
+
+- **IGA on:** the write becomes a `CREATE_TIDE_POLICY` change request. The `tide-realm-admin` quorum
+  must approve it. This is the only safe configuration.
+- **IGA off:** the policy is written straight through, by **any** authenticated user of the realm.
+- **Either way:** `GET /tide-policy/find/{id}` filters on `id` only, with no realm filter. Policy ids
+  are global, so another realm's user can claim the id your backend will `UsePolicy(...)`.
+
+**Do this instead:**
+1. Run Asgard only on IGA-enabled realms. (Certificate enrollment requires IGA anyway.)
+2. Put a server-side admin role check on every endpoint that calls `AddPolicy*`. `[Authorize]` and
+   `[RequireExchangeApproval]` prove identity and consent, not privilege.
+3. Create policies at deploy time, before the app takes traffic, with namespaced ids
+   (`{realm}:{app}:{purpose}`), and fail closed if `GetPolicy(id)` returns something you did not create.
+
+**Verification:** as a non-admin user, `POST /tide-policy/add` returns `{"changeRequestId": ...}`,
+never `{"id": ...}`; your own policy endpoint returns 403.
+
+VERIFIED by source reading (`tidecloak-iga-extensions` `TidePolicyResource.java`,
+`TidePolicyService.java`, 2026-10-15). Cross-realm impact INFERRED. GAP-076.
+
+**Related:** AP-43 (a control that looks enforced and is not), AP-89.
+
+---
+
+## AP-92: Adding a Groups Mapper to an Existing Client Under IGA
+
+**Severity: High. Blast radius: every user of that client is locked out until the mapper is removed.**
+
+On TideCloak built from tidecloak-iga-extensions `main-asgard-merge` (up to `6cae16b`), an
+`oidc-group-membership-mapper` added to an **existing** client while IGA is on changes its cached
+config at token time. The attested unit then differs from the one the ORKs signed. Every ORK answers
+`Attested unit signature validation failed`, for every user of that client. The admin console's
+"Add an app" designer (idp-extensions `main-asgard-merge`) adds a `groups` mapper to every existing
+client, one change request at a time, so on such a build it triggers this. VERIFIED (iga-extensions
+owner's source read). Recovery MEASURED locally 2026-10-14.
+
+**Create-time mappers are not a reliable escape.** A mapper inside the client-create request, or
+present before IGA is enabled, was safe on the 2026-10-15 build (MEASURED). On iga-extensions
+`6cae16b` (2026-10-22) a client created that way before IGA still locked out every user (MEASURED).
+The real fix is iga-extensions `064731c`.
+
+**Do this instead:**
+1. Run a TideCloak with iga-extensions `064731c` (`main`, PR #139) before using a `groups` mapper.
+2. Still declare the mapper in the realm template or the client-create body, not as a later change.
+3. If it already happened: file a `REMOVE_PROTOCOL_MAPPER` change request for the mapper, approve and
+   commit it.
+
+**Verification:** a user signs in to the client after the change; a fresh access token carries
+`groups` when the mapper is meant to be there.
+
+**Related:** T-28, AP-89.
+
+---
+
+## AP-93: Registering Asgard Without Token Binding
+
+**Severity: Critical. Blast radius: every protected endpoint accepts a stolen bearer token.**
+
+Since asgard `12a4591` (still at `a77fd5a`), `builder.AddAsgard(...)` only sets up Keycloak JWT validation with the realm's
+Ed25519 key. The binding checks (DPoP `cnf.jkt` proof, mTLS `cnf.x5t#S256`) and the rest of Asgard are
+registered by `.RequireTokenBinding(...)`. Without it, or with `SupportBindings = 0`, a token is
+accepted as a plain bearer token: no proof, any connection, replayable. A DPoP-bound token sent as
+`Bearer` with no proof also gets through. Nothing warns at startup. VERIFIED (`AsgardSetup.cs:18-29`,
+`TokenBindingSetup.cs:43-51`).
+
+**Wrong:**
+```csharp
+builder.AddAsgard();                                   // "we only need login checks"
+```
+
+**Correct:**
+```csharp
+builder.AddAsgard(o => o.RequireHttpsMetadata = !builder.Environment.IsDevelopment())
+    .RequireTokenBinding(o => o.SupportBindings = Binding.DPoP);   // mTLS for backend-only services
+```
+
+**Verification:** a DPoP-bound token sent as `Authorization: Bearer` returns 401 `invalid_token`
+("requires the DPoP authentication scheme"); a token with no `cnf` returns 401. These cases come from
+the vendor's negative suite `tests/aspnet/tests/negative.spec.ts`.
+
+**Related:** AP-43 (a control that looks enforced and is not), T-23, T-24,
+`playbooks/protect-aspnet-core-asgard.md`.
+
+---
+
+## AP-94: Wildcard Redirect URIs, or a Browser Client Without PKCE
+
+**Severity: High. Blast radius: an authorization code can be delivered to, or redeemed by, someone
+other than the app.**
+
+A public browser client registered with `https://app.example.com/*` (or `http://localhost:*`)
+accepts **any** path on the origin as a redirect target. Any page there that can be made to leak its
+URL (an open redirect, user content, a third-party script, a `Referer` header) then receives a live
+authorization code. A public client has no secret, so the code is the only thing protecting the
+login. Without PKCE, whoever holds the code can redeem it.
+
+**Wrong:**
+```json
+"redirectUris": ["http://localhost:3000", "http://localhost:3000/*"]
+```
+
+**Correct:**
+```json
+"redirectUris": ["http://localhost:3000/auth/redirect", "http://localhost:3000/silent-check-sso.html"],
+"webOrigins": ["http://localhost:3000"],
+"attributes": { "pkce.code.challenge.method": "S256" }
+```
+
+- **Exact URIs.** The SDKs redirect to `<origin>/auth/redirect` for login and logout, and use
+  `<origin>/silent-check-sso.html` for silent SSO. Register exactly those two per origin, and the exact
+  web origin. VERIFIED: tidecloak-js 0.14.17 `src/IAMService.js:1004,1250` (`redirectUri` default
+  `${origin}/auth/redirect`); tidecloak-js `main-asgard-merge` `fd6c41f` `src/IAMService.js:163`
+  (`silentCheckSsoRedirectUri` default).
+- **PKCE S256.** Require it on the client (`pkce.code.challenge.method` = `S256`). The browser SDK
+  already sends S256 by default. VERIFIED: `lib/tidecloak.js` `pkceMethod = 'S256'` (0.14.17 line 125,
+  `fd6c41f` line 97), forced in `src/utils/initOptions.js:74` (0.14.17) and `src/IAMService.js:164`
+  (`fd6c41f`). Requiring it server-side means a stolen code is useless without the verifier.
+- Post-logout: `+` (same as the redirect URIs), or the exact `<origin>/auth/redirect`. Never `/*`.
+
+**Verification:**
+- `GET /admin/realms/{realm}/clients?clientId=<id>` shows exactly the two URIs, no `*`, and
+  `attributes["pkce.code.challenge.method"] == "S256"`.
+- A login request with `redirect_uri=<origin>/anything-else` is refused with `Invalid parameter:
+  redirect_uri`.
+- A token request without `code_verifier` is refused.
+- `templates/discovery/tide-discover.sh` reports any wildcard redirect URI.
+
+**Related:** AP-89 (plan every redirect URI before the multiAdmin flip: changing them later needs an
+enclave approval), `canon/redirect-handler.md`.
+
+---
+
+## AP-95: Enrolling Several Asgard Backends at Once, or Waiting on a Denied Certificate Request
+
+**Severity: High. Blast radius: backends on one realm end up on different realm CAs and reject each
+other's mTLS, or a backend never enrols.**
+
+Asgard backends file their certificate requests on first start. While the realm has no certificate,
+TideCloak files a `REQUEST_REALM_CERT` for **every** enrolment, not once per realm. MEASURED
+2026-10-22 (asgard `12a4591`, iga-extensions `6cae16b`): three backends started together filed three
+realm certificate requests, each paired with a different backend's `REQUEST_SERVER_CERT`. Approving
+them all may issue three realm CAs, the last replacing the stored root. INFERRED, not measured.
+Denying a realm request is worse: every server request chained to it stays `DRAFT` forever
+(iga-extensions `IgaAdminResource.java:3960-3984`). VERIFIED (source).
+
+Denying a request does not reset the backend. Asgard treats any status other than `ACTIVE` as
+pending (`ResourceIdentityEnrollment.cs:104-108`, unchanged at `a77fd5a`) and keeps polling forever.
+MEASURED 2026-10-22.
+
+**Wrong:**
+```bash
+dotnet run --project ApiA & dotnet run --project ApiB & dotnet run --project ApiC &   # new realm
+# then approve every pending REQUEST_REALM_CERT - or "clean up" by denying them
+```
+
+**Correct:**
+1. Start the first backend alone. Approve `REQUEST_REALM_CERT`, then its `REQUEST_SERVER_CERT`.
+   Wait for `Resource identity enrolled`.
+2. Start each other backend. It files a `REQUEST_SERVER_CERT` only.
+3. If duplicates already exist: approve ONE `REQUEST_REALM_CERT` and the server request that depends
+   on it. Cancel the other pairs. Re-enrol those backends. Never deny a realm request.
+4. After a denial: stop the backend, delete `.tide-identity/resource.csr`, run `export` for a fresh
+   `enrollment_token` (single-use, supersedes the previous download), restart.
+
+**Verification:**
+- `bash scripts/tide-asgard-realm.sh check` shows at most one pending `REQUEST_REALM_CERT`. It fails
+  with `PROBLEM` when there are more.
+- `GET /realms/{realm}/tide-server-identity/realmCertificate` returns 200, and every backend's
+  `resource.crt` chains to that one root.
+- Each backend logs `Resource identity enrolled`.
+
+**Related:** `playbooks/protect-aspnet-core-asgard.md` Step 6, T-24, AP-89.
+

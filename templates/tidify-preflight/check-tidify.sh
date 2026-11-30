@@ -79,9 +79,11 @@ if GREP -l '"jwks-rsa"' --include=package.json >/dev/null 2>&1; then
 fi
 if GREP -l 'Microsoft\.IdentityModel|AddJwtBearer' --include=*.cs --include=*.csproj >/dev/null 2>&1; then
   echo "  NOTE     .NET detected. Stock Microsoft.IdentityModel.Tokens does NOT ship EdDSA (T-23)."
-  echo "           Wire Tide.Asgard.Core's provider:"
-  echo "             IssuerSigningKey = Utils.GetEd25519IssuerKey(builder.Configuration)"
-  echo "           Also: the asgard .NET SDK does not work against IGA-enabled realms today."
+  echo "           Use Asgard, which wires its Ed25519 provider (asgard main-asgard-merge >= 12a4591):"
+  echo "             builder.AddAsgard(o => ...).RequireTokenBinding(o => o.SupportBindings = Binding.DPoP)"
+  echo "           Never AddAsgard() without RequireTokenBinding: that accepts unbound bearer tokens."
+  echo "           Asgard needs IGA ON, a tide-mtls backend client, tidecloak-js >= fd6c41f, and the"
+  echo "           private ORK source to build; NuGet 0.1.0 is the old API (GAP-075)."
   notes=$((notes+1))
 fi
 if GREP -l '"jose"' --include=package.json >/dev/null 2>&1; then

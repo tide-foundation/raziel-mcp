@@ -19,6 +19,10 @@ export async function run() {
     "grant a user access to one record's encrypted data and nobody else",
     "caseload app where each assessor decrypts only their assigned assessments",
     "use the RelationshipAttestation contract",
+    // How people actually say it: "this"/"the" record, and the role named before "assigned".
+    "Only the clinician assigned to this assessment can read it",
+    "the caseworker assigned to the case can open its encrypted files",
+    "only the reviewer assigned to this record may decrypt it",
   ];
   for (const situation of mine) {
     const r = await callTool(client, "tide_choose_scenario", { situation });
@@ -160,12 +164,17 @@ export async function run() {
 
   // --- every scenario states its relationship to the built-in contract ------------------------------
   for (const scn of ["attestation", "attested-provenance-registry", "encrypted-communication", "git-pr-signing-service",
-    "iga-admin-governance", "organisation-password-manager", "policy-governed-signing"]) {
+    "iga-admin-governance", "organisation-password-manager", "policy-governed-signing",
+    "aspnet-delegated-backend", "aspnet-locked-user-data"]) {
     const m = await callTool(client, "tide_scenario_manifest", { name: scn });
     c.ok(`${scn}: manifest declares builtin_contract`, /^builtin_contract:/m.test(m.text));
     const t = await callTool(client, "tide_scenario", { name: scn });
     c.ok(`${scn}: scenario has a built-in contract section`, /^## Built-in contract/m.test(t.text) && /RelationshipAttestation:1/.test(t.text));
   }
+  r = await callTool(client, "tide_scenario", { name: "aspnet-locked-user-data" });
+  c.ok("aspnet-locked-user-data: shows Asgard Lock() under RelationshipAttestation, PRIVATE, one tag",
+    /new PolicyBuilder\(asgard\.GetSettings\(\)\.VendorId, "RelationshipAttestation:1"\)/.test(r.text) && /AddParameter\("subjectType", "Role"\)/.test(r.text) &&
+    /do \*\*not\*\* call `AllowPublicUse\(\)`/.test(r.text) && /_tide_<tag>\.encrypt/.test(r.text) && /Tags = \[recordId\]/.test(r.text));
 
 
   // --- the chooser routes "who may decrypt this" requests to the built-in contract ------------------

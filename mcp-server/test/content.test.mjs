@@ -1045,8 +1045,9 @@ export async function run() {
     c.ok(`${id} present in security-gap-mapping`, sg.includes(`## ${id}`));
   }
 
-  // 6. Every reference-app scenario has manifest.yaml + scenario.md.
-  for (const app of listDir("reference-apps").filter((n) => !n.endsWith(".md"))) {
+  // 6. Every reference-app scenario has manifest.yaml + scenario.md. A leading "_" marks shared assets
+  //    (e.g. _asgard-scaffold), which the server also excludes from the scenario list.
+  for (const app of listDir("reference-apps").filter((n) => !n.endsWith(".md") && !n.startsWith("_"))) {
     c.ok(`scenario '${app}' has manifest.yaml`, packExists(`reference-apps/${app}/manifest.yaml`));
     // A scenario built on a custom contract is manifest-only in the public tree (scripts/redact-public.mjs).
     c.ok(`scenario '${app}' has scenario.md`, packExists(`reference-apps/${app}/scenario.md`) || RESTRICTED.scenarios.includes(app));
@@ -1109,10 +1110,82 @@ export async function run() {
   const allMatch = serverVer && [rootVer, mcpPkgVer, pluginVer].every((v) => v === serverVer);
   c.ok("versions are in sync across server.ts / package.json / plugin.json", allMatch, JSON.stringify(versions));
 
+  // 12. Discovery must stay READ-ONLY. This is the gate, not the comment in the script.
+  //     The pack has already enabled IGA on `master` by accident via POST /tide-admin/toggle-iga
+  //     (it reads a FORM parameter, so a JSON body's missing parameter FAILS OPEN to true) and
+  //     triggered a Phase-6 ADOPT scan across every entity. A discovery tool that ever mutates is
+  //     worse than no discovery tool, so any write verb reaching an admin path fails the build.
+  const disco = packRead("templates/discovery/tide-discover.sh");
+  c.ok("templates/discovery/tide-discover.sh exists", disco !== null);
+  if (disco) {
+    const writeVerbs = [];
+    disco.split("\n").forEach((ln, i) => {
+      if (/^\s*#/.test(ln)) return;                      // comments may DISCUSS the banned calls
+      if (!/\bcurl\b/.test(ln)) return;
+      // The token endpoints are POST by protocol and mutate nothing. Everything else must be GET.
+      if (/openid-connect\/token/.test(ln)) return;
+      if (/-X\s*(POST|PUT|PATCH|DELETE)/.test(ln)) writeVerbs.push(`${i + 1}: ${ln.trim().slice(0, 90)}`);
+    });
+    c.ok("discovery issues no write verbs (every probe is a GET)", writeVerbs.length === 0, writeVerbs.join("  "));
+
+    const banned = [
+      [/tide-admin\/toggle-iga/, "POST /tide-admin/toggle-iga — fails open to isIGAEnabled=true"],
+      [/clusters\/[^"'\s]*\/credentials/, "GET /clusters/{id}/credentials — returns a client secret"],
+    ];
+    for (const [re, why] of banned) {
+      const hits = disco.split("\n")
+        .map((ln, i) => [i + 1, ln])
+        .filter(([, ln]) => re.test(ln) && !/^\s*#/.test(ln));
+      c.ok(`discovery never calls ${why}`, hits.length === 0, hits.map(([n, l]) => `${n}: ${l.trim().slice(0, 80)}`).join("  "));
+    }
+
+    // "unreachable is not absent" is the single most consequential rule in the contract: read as
+    // "absent" it produces a plan that recreates infrastructure the user already has.
+    c.ok("discovery states that unreachable is not absent", /NOT evidence|not evidence/.test(disco));
+    c.ok("discovery declares its blind spots (cannot_see)", /cannot_see/.test(disco));
+    c.ok("discovery marks admin_mode as inferred, never asserted", /admin_mode_provenance|INFERRED/.test(disco));
+  }
+
+  const discoReadme = packRead("templates/discovery/README.md");
+  c.ok("templates/discovery/README.md exists", discoReadme !== null);
+  c.ok("discovery README documents the blind spots", !!discoReadme && /cannot see|cannot_see/i.test(discoReadme));
+
+  // The tool must carry the contract, because the agent reads the tool output, not the script.
+  c.ok("tide_discover is registered", /"tide_discover"/.test(serverTs));
+  c.ok("tide_discover warns that unreachable is not absent", /UNREACHABLE IS NOT ABSENT/.test(serverTs));
+  c.ok("tide_discover tells the agent to treat unknown admin_mode as multiAdmin",
+       /Treat `unknown` as `multiAdmin`/.test(serverTs));
+
+  // Asgard (.NET) scaffold: every file the tool reads must ship (reference-apps/ is in the npm "files"
+  // and the Dockerfile), and each scenario must carry the full scenario set.
+  for (const f of [
+    "reference-apps/_asgard-scaffold/realm/tide-asgard-realm.sh",
+    "reference-apps/_asgard-scaffold/server/Program.cs",
+    "reference-apps/_asgard-scaffold/server/App.Server.csproj",
+    "reference-apps/_asgard-scaffold/server/gitignore",
+    "reference-apps/_asgard-scaffold/client-vanilla/check-tidecloak-js.mjs",
+    "reference-apps/_asgard-scaffold/client-react/check-tidecloak-js.mjs",
+    // dotfiles are stored WITHOUT the dot: npm never packs .npmrc, and a .gitignore would be applied
+    "reference-apps/_asgard-scaffold/client-vanilla/npmrc",
+    "reference-apps/_asgard-scaffold/client-react/npmrc",
+  ]) c.ok(`asgard scaffold file ships: ${f}`, packExists(f));
+  for (const sc of ["aspnet-delegated-backend", "aspnet-locked-user-data"]) {
+    for (const f of ["manifest.yaml", "scenario.md", "role-policy-matrix.md", "bootstrap-sequence.md", "anti-patterns.md"]) {
+      c.ok(`${sc}/${f} exists`, packExists(`reference-apps/${sc}/${f}`));
+    }
+  }
+  const realmSh = packRead("reference-apps/_asgard-scaffold/realm/tide-asgard-realm.sh") ?? "";
+  c.ok("asgard realm script reads the admin password from env and fails when unset (AP-41)",
+       /KC_BOOTSTRAP_ADMIN_PASSWORD is not set/.test(realmSh) && !/password=password|ADMIN_PASS="[^$]/.test(realmSh));
+  c.ok("asgard realm script refuses an export without enrollment_token / Ed25519 jwk",
+       /no enrollment_token/.test(realmSh) && /no Ed25519 key/.test(realmSh));
+  c.ok("asgard realm script checks the mTLS vhost resolves", /does not resolve/.test(realmSh));
+  // Blocked enclave pop-up: the hook exists only on unmerged branches - canon must say so, and must
+  // not teach a no-op callback (that restores the silent stall).
+  // (T-27 is checked below against main's released text; the branch's "UNRELEASED" check is superseded.)
   // The `groups` mapper (claim name mandated by Tide) must ship in every realm the pack creates, BEFORE
   // IGA, so the enable-IGA adopt-scan attests it with no approval (MEASURED 2026-10-15). Full path on,
-  // so same-named subgroups under different parents never collapse into one value. RelationshipAttestation
-  // Group subjects compare against exactly this claim (ORK Doken.GroupExists: exact string match).
+  // so same-named subgroups under different parents never collapse into one value.
   const groupsMapperOk = (json) => {
     try {
       const d = JSON.parse(json);
@@ -1127,6 +1200,108 @@ export async function run() {
   const deployPb = packRead("playbooks/deploy-tidecloak-docker.md") ?? "";
   c.ok("deploy-tidecloak-docker's inline realm template carries the groups mapper",
        /"protocolMapper": "oidc-group-membership-mapper"[\s\S]{0,200}"claim\.name": "groups"[\s\S]{0,40}"full\.path": "true"/.test(deployPb));
+  c.ok("asgard realm script adds the groups mapper to BOTH clients and checks it",
+       /ensure_groups_mapper "\$FRONTEND_CLIENT"/.test(realmSh) && /ensure_groups_mapper "\$BACKEND_CLIENT"/.test(realmSh) &&
+       /"claim\.name":"groups","full\.path":"true","access\.token\.claim":"true"/.test(realmSh) && /carries the groups claim/.test(realmSh));
+
+  // Groups-mapper lockout (T-28/AP-92): on iga-extensions main-asgard-merge <= 6cae16b, adding the mapper to an
+  // EXISTING client under IGA locks every user out. The script must ship it inside the create bodies and refuse
+  // the risky add unless explicitly allowed.
+  c.ok("asgard realm script puts the groups mapper INSIDE both client-create bodies",
+       (realmSh.match(/--argjson gm "\$GROUPS_MAPPER"/g) ?? []).length === 2 &&
+       (realmSh.match(/protocolMappers:\[\$gm\]/g) ?? []).length === 2);
+  c.ok("asgard realm script refuses to add the groups mapper to an existing client under IGA unless allowed",
+       /IGA_ON:-false\}" = "true" \] && \[ "\$\{ALLOW_GROUPS_MAPPER_ON_EXISTING_CLIENT:-0\}" != "1" \]/.test(realmSh) &&
+       /Attested unit signature validation failed/.test(realmSh) && /064731c/.test(realmSh));
+  for (const [f, re] of [
+    ["canon/troubleshooting.md", /## T-28:[\s\S]{0,400}Attested unit signature validation failed[\s\S]{0,2500}064731c[\s\S]{0,800}REMOVE_PROTOCOL_MAPPER/],
+    ["canon/anti-patterns.md", /## AP-92: Adding a Groups Mapper to an Existing Client Under IGA/],
+    ["canon/tidecloak-bootstrap.md", /EXISTING client under IGA can lock everyone out[\s\S]{0,1200}REMOVE_PROTOCOL_MAPPER/],
+    // Pinned phrase changed 2026-10-23: the create-time path also locked out on 6cae16b, so the playbook now leads with the fix.
+    ["playbooks/protect-aspnet-core-asgard.md", /Groups mapper: needs TideCloak with iga-extensions `064731c`[\s\S]{0,1400}existing\*\* client under IGA[\s\S]{0,800}REMOVE_PROTOCOL_MAPPER/],
+  ]) c.ok(`groups-mapper lockout is taught in ${f}`, re.test(packRead(f) ?? ""));
+  // The unbound-token trap is the most dangerous Asgard mistake: every place that teaches the wiring says so.
+  for (const f of ["playbooks/protect-aspnet-core-asgard.md", "canon/framework-matrix.md", "canon/anti-patterns.md"])
+    c.ok(`${f} warns that AddAsgard() without RequireTokenBinding accepts unbound tokens`,
+         /RequireTokenBinding[\s\S]{0,300}(SupportBindings = 0)[\s\S]{0,300}(unbound|bearer)/i.test(packRead(f) ?? ""));
+  // Pinned value moved 12a4591 -> 4f41371 on 2026-10-23 (lock/unlock API), then -> a77fd5a on 2026-11-30
+  // (asgard main: mTLS-bound exchange, fixed relay page, NuGet 0.1.1).
+  c.ok("asgard playbook pins asgard a77fd5a and tidecloak-js fd6c41f, and keeps no ad6298f-era registration code",
+       (() => { const pb = packRead("playbooks/protect-aspnet-core-asgard.md") ?? "";
+                const code = (pb.match(/```csharp[\s\S]*?```/g) ?? []).join("\n");
+                return /`a77fd5a`/.test(pb) && /`fd6c41f`/.test(pb) &&
+                       !/CreateLockContext\([^)\s]+\)[\s\S]{0,80}\.Lock\(\)/.test(code) &&
+                       !/WithDPoP|DPoPModes|GetEd25519IssuerKey|ResourceAuthenticationMode|GetApplicationAccessToken|TideSecuredDPoP|ApprovalRequirement\.DPoP\b/.test(code); })());
+
+  // Browser clients the pack creates: EXACT redirect URIs (no wildcard) and PKCE S256 (AP-94).
+  const realmJsons = [
+    "templates/shared/realm.json.template",
+    "templates/nextjs-customer-portal/scripts/realm.json.template",
+    "templates/nextjs-e2ee-vault/scripts/realm.json.template",
+  ];
+  const deployDockerPb = packRead("playbooks/deploy-tidecloak-docker.md") ?? "";
+  const dockerRealm = (/```json\n(\{\n  "realm"[\s\S]*?)\n```/.exec(deployDockerPb) ?? [])[1] ?? null;
+  const realmSources = [...realmJsons.map((f) => [f, packRead(f) ?? ""]), ["playbooks/deploy-tidecloak-docker.md (realm JSON)", dockerRealm ?? ""]];
+  for (const [f, text] of realmSources) {
+    let realm = null;
+    try { realm = JSON.parse(text.replaceAll("CLIENT_APP_URL", "http://app.test")); } catch { /* reported below */ }
+    const browser = (realm?.clients ?? []).filter((cl) => cl.publicClient === true);
+    c.ok(`${f}: parses and defines a public browser client`, browser.length > 0);
+    for (const cl of browser) {
+      c.ok(`${f}: browser client has EXACT redirect URIs (/auth/redirect, /silent-check-sso.html), no wildcard`,
+           JSON.stringify([...(cl.redirectUris ?? [])].sort()) === JSON.stringify(["http://app.test/auth/redirect", "http://app.test/silent-check-sso.html"]),
+           JSON.stringify(cl.redirectUris));
+      c.ok(`${f}: browser client requires PKCE S256`, cl.attributes?.["pkce.code.challenge.method"] === "S256");
+      c.ok(`${f}: browser client web origin is exact`, JSON.stringify(cl.webOrigins) === JSON.stringify(["http://app.test"]));
+    }
+  }
+  c.ok("asgard realm script: frontend client has exact redirect URIs, PKCE S256, exact post-logout URI, no wildcard",
+       /redirectUris:\[\(\$o\+"\/auth\/redirect"\),\(\$o\+"\/silent-check-sso\.html"\)\]/.test(realmSh) &&
+       /"pkce\.code\.challenge\.method":"S256"/.test(realmSh) &&
+       /"post\.logout\.redirect\.uris":\(\$o\+"\/auth\/redirect"\)/.test(realmSh) &&
+       !/\$o\+"\/\*"/.test(realmSh));
+  c.ok("asgard realm script checks and fixes an existing frontend client (browser_client_ok)",
+       /browser_client_ok "\$fe"/.test(realmSh) && /fix \$FRONTEND_CLIENT \(exact redirect URIs, PKCE S256\)/.test(realmSh));
+  for (const fl of ["client-vanilla/src/main.js", "client-react/src/App.jsx"]) {
+    const src = packRead(`reference-apps/_asgard-scaffold/${fl}`) ?? "";
+    c.ok(`asgard scaffold ${fl} logs in via the exact /auth/redirect and asks for PKCE S256`,
+         /redirectUri: `\$\{location\.origin\}\/auth\/redirect`/.test(src) && /pkceMethod: "S256"/.test(src) &&
+         /silentCheckSsoRedirectUri: `\$\{location\.origin\}\/silent-check-sso\.html`/.test(src));
+    const silent = packRead(`reference-apps/_asgard-scaffold/${fl.split("/")[0]}/public/silent-check-sso.html`) ?? "";
+    c.ok(`asgard scaffold ${fl.split("/")[0]} ships public/silent-check-sso.html`, /parent\.postMessage\(location\.href, location\.origin\)/.test(silent));
+  }
+  for (const f of ["playbooks/add-auth-nextjs-fresh.md", "playbooks/add-auth-nextjs-existing.md", "playbooks/diagnose-broken-login.md", "canon/tidecloak-bootstrap.md"])
+    c.ok(`${f} never tells users to register a wildcard redirect URI`,
+         !(packRead(f) ?? "").split("\n").some((l) => /https?:\/\/[^\s`"]*\/\*/.test(l) && !/never|not|instead|AP-94|wildcard/i.test(l)));
+  c.ok("AP-94 (wildcard redirect URIs / no PKCE) exists", /## AP-94: Wildcard Redirect URIs, or a Browser Client Without PKCE/.test(packRead("canon/anti-patterns.md") ?? ""));
+
+  // The enclave pins the relay page's inline-script hash; Asgard's own page fails it (measured, GAP-068).
+  const relay = readFileSync(join(PACK_ROOT, "reference-apps/_asgard-scaffold/server/tide_dpop_auth.html"));
+  c.ok("asgard scaffold ships the KNOWN-GOOD relay page (sha256 9d7844b9...a757)",
+       createHash("sha256").update(relay).digest("hex") === "9d7844b938f0a2565fa910d3d30e9b8797cbfd6e0b73d59d804169a089aea757");
+  const scaffoldProgram = packRead("reference-apps/_asgard-scaffold/server/Program.cs") ?? "";
+  c.ok("asgard scaffold never calls UseTideSecuredDPoP / UseTide_over_DPoP (the embedded page failed the enclave CSP)",
+       !/app\.UseTideSecuredDPoP\(|app\.UseTide_over_DPoP\(/.test(scaffoldProgram));
+  // The vendored Asgard snapshot must carry no live credential, and must say which commit it is.
+  // The snapshot lives under sources/ (private — workshop only) and is NOT synced to the public repo,
+  // so these hygiene checks run only where it exists. The public clone ships the scaffold under
+  // reference-apps/_asgard-scaffold/ instead, which is checked below and above.
+  const asgardSnap = join(PACK_ROOT, "sources/asgard-sdk");
+  if (packExists("sources/asgard-sdk")) {
+    const snapFiles = walkFiles(asgardSnap, [""]);
+    c.ok("asgard snapshot contains no enrollment token (tsei_)",
+         snapFiles.length > 100 && !snapFiles.some((f) => readFileSync(f).includes("tsei_")));
+    c.ok("asgard snapshot contains no .pfx and no build output (obj/, bin/, node_modules/)",
+         !snapFiles.some((f) => /\.pfx$/i.test(f) || /[\\/](obj|bin|node_modules)[\\/]/.test(f.slice(asgardSnap.length))));
+    c.ok("asgard snapshot records its source commit a77fd5a in SNAPSHOT.md",
+         /`a77fd5a`/.test(packRead("sources/asgard-sdk/SNAPSHOT.md") ?? ""));
+    c.ok("asgard snapshot's SDK relay page is the known-good page (fixed upstream at 8b5d81b)",
+         (() => { try { return createHash("sha256").update(readFileSync(join(asgardSnap, "aspnet/Tide.Asgard.AspNetCore/Tide.Asgard.AspNetCore/DPoP/Views/tide_dpop_auth.html"))).digest("hex").startsWith("9d7844b938f0a256"); } catch { return false; } })());
+    c.ok("asgard snapshot ships no live .claude/ skill directory",
+         !snapFiles.some((f) => /[\\/]\.claude[\\/]/.test(f.slice(asgardSnap.length))));
+  }
+  c.ok("asgard scaffold serves the relay page no-store and checks its script hash at startup",
+       /CacheControl = "no-store"/.test(scaffoldProgram) && /sha256-utc6UrebuHOyLd\/2aiMXS\/p1EDy9UZBDe\/XEMKDw9Mc=/.test(scaffoldProgram));
 
   // RelationshipAttestation:1 checks realm roles `_tide_encryptor` / `_tide_decryptor` (names fixed by
   // the ORK contract). Every realm the pack creates declares them, and never in the default composite.
@@ -1143,7 +1318,8 @@ export async function run() {
   // T-27: the enclave pop-up-blocked notice and registerPopupErrorCallback. Published only in the
   // 0.14.41-staging packages (2026-10-16); `latest` 0.14.34 still stalls silently.
   const tsDoc = packRead("canon/troubleshooting.md") ?? "";
-  const t27 = tsDoc.slice(tsDoc.indexOf("## T-27"));
+  // T-27 runs to the next entry (T-28 follows it since the origin/main merge), not to the end of the file.
+  const t27 = (() => { const from = tsDoc.indexOf("## T-27"); const to = tsDoc.indexOf("\n## T-", from + 1); return tsDoc.slice(from, to < 0 ? undefined : to); })();
   c.ok("T-27 documents the pop-up-blocked notice and registerPopupErrorCallback with its release status",
        tsDoc.includes("## T-27") && /registerPopupErrorCallback/.test(t27) && /0\.14\.41-staging/.test(t27) &&
        /`latest` \(`0\.14\.34`\) does not/.test(t27) && /Pop-ups are currently blocked/.test(t27));

@@ -8,7 +8,7 @@ Symptom-led debugging for common Tide implementation failures. Each entry includ
 
 ## Error-Text Lookup
 
-**Start here.** Paste the error string you actually received. Symptom-grouped entries (T-01…T-26)
+**Start here.** Paste the error string you actually received. Symptom-grouped entries (T-01…T-28)
 list many causes per symptom, which is the wrong index when you already have an exact message —
 that flat-list-under-one-symptom shape cost a full deploy cycle on a failure that printed both
 mismatched values.
@@ -1705,64 +1705,110 @@ VERIFIED (Ratidefy SaaS — provisioner assigned tide-realm-admin before account
 **Symptoms:**
 - `IDX10503: Signature validation failed`
 - `IDX10500: Signature validation failed. No security keys were provided`
-- 401 on every request despite a valid `Authorization: Bearer <token>`
+- 401 on every request despite a valid token
 
-**Cause:** `Microsoft.IdentityModel.Tokens` does not ship EdDSA. The `Tide.Asgard.AspNetCore.Authentication` SDK ships an EdDSA `SignatureProvider` in `Tide.Asgard.Core`, but you have to wire it in by setting `IssuerSigningKey = Utils.GetEd25519IssuerKey(builder.Configuration)`.
-
-The asgard `Example/Program.cs` has that exact line **commented out** at line 17. Copying the Example verbatim leaves you with no EdDSA support; the README form at lines 117-139 is the correct wiring.
+**Cause:** `Microsoft.IdentityModel.Tokens` does not ship EdDSA. Asgard's `Tide.Asgard.Core` supplies
+an EdDSA provider. Since asgard `12a4591` (still at `a77fd5a`), `AddAsgard` sets `IssuerSigningKey` from the adapter's
+Ed25519 key itself. You get this error when you hand-roll `AddKeycloakWebApiAuthentication` or
+`AddJwtBearer` without Asgard, or when the adapter has no Ed25519 `jwk`.
 
 **Fix:**
 ```csharp
-builder.Services.AddKeycloakWebApiAuthentication(builder.Configuration, options =>
-{
-    options.RequireHttpsMetadata = false;
-    options.TokenValidationParameters.IssuerSigningKey =
-        Utils.GetEd25519IssuerKey(builder.Configuration);
-});
+using Tide.Asgard.AspNetCore.Authentication;
+using Tide.Asgard.AspNetCore.Authentication.SetupHelpers;
+
+builder.AddAsgard(options => options.RequireHttpsMetadata = !builder.Environment.IsDevelopment())
+    .RequireTokenBinding(options => options.SupportBindings = Binding.DPoP);
 ```
 
-**Verification:** Tokens with `alg=EdDSA` validate. Logs at Debug for `Keycloak.AuthServices` show the validation chain completing.
+- `GetEd25519IssuerKey()` from older guides is now `internal` (`Utils.cs`). It does not compile from
+  an app. Do not copy it.
+- Startup throws `The 'keys' section is missing from the Keycloak jwk configuration.` when
+  `Keycloak:jwk:keys` is absent. Re-download the adapter config; `jwk` is only exported when IGA is
+  enabled.
 
-VERIFIED (asgard `README.md:117-139` vs `Example/Program.cs:17`).
+**Verification:** Tokens with `alg=EdDSA` validate. `Keycloak.AuthServices` at Debug shows the chain
+completing.
+
+**Do not** call `AddAsgard()` without `.RequireTokenBinding(...)` to "just verify logins". That
+validates signatures and accepts unbound, replayable bearer tokens (AP-93; playbook Known
+defects #2).
+
+VERIFIED (asgard `12a4591`: `AsgardSetup.cs:18-29`, `Utils.cs:13,35-69`).
 
 See [playbooks/protect-aspnet-core-asgard.md](../playbooks/protect-aspnet-core-asgard.md).
 
 ---
 
-## T-24: ASP.NET Core Token Exchange Throws NotImplementedException
+## T-24: Asgard Returns 503, 401 or 400 with an `Asgard-Exception` or DPoP Challenge
 
-**Symptoms:**
-- `ITokenExchangeService.ExchangeToken(...)` throws `NotImplementedException` from the asgard SDK.
-- Worked before; broke after enabling DPoP on the browser SPA.
+Read the `Asgard-Exception` response header and `WWW-Authenticate` first. They name the failure.
 
-**Cause:** `TokenExchangeService.ExchangeToken` inspects the inbound `Authorization` header. Bearer tokens are routed to a fully-implemented path. DPoP-tagged requests are routed to `ExchangeDPoPToken`, which is a stub (`throw new NotImplementedException()` at the top of the method). The same applies to the "Doken" auth scheme (`ExchangeTideDoken` stub). The internal `ValidateExchangeProof` helper is also a stub.
+| Header / message | Cause | Fix |
+|---|---|---|
+| `503`, `ResourceIdentityNotRegistered` | The backend's certificate is not approved, or not collected yet | Approve `REQUEST_REALM_CERT` then `REQUEST_SERVER_CERT`; confirm `GET /realms/{realm}/tide-server-identity/realmCertificate` = 200; wait for `Resource identity enrolled` in the backend log |
+| Backend log repeats `The certificate request is still awaiting approval in Tidecloak.` after the request was **denied** | Asgard (`12a4591` to `a77fd5a`) treats any non-`ACTIVE` status as pending (`ResourceIdentityEnrollment.cs:104-107`) and re-files only when `resource.csr` is missing. MEASURED 2026-10-22 | Stop the backend; delete `.tide-identity/resource.csr` (keep the keys); fresh adapter config (`export`); restart; approve the new request |
+| Startup: `[mTLS] enrollment attempt failed at startup: Failed to enroll certificate: Forbidden` | `enrollment_token` already used; it is single-use. MEASURED 2026-10-22 | Fresh adapter config (`export`), restart |
+| Several pending `REQUEST_REALM_CERT` for one realm | Several backends enrolled at the same time while the realm had no certificate; TideCloak files one per enrolment (`ServerIdentityResourceProvider.java:151-179`, no lock). MEASURED 2026-10-22 (3 backends → 3 requests) | Approve ONE realm request and the server request that depends on it (`depends_on` in the CR detail). Cancel the other pairs and re-enrol those backends with fresh adapter downloads. Never deny a realm request: its server requests stay `DRAFT` forever (`IgaAdminResource.java:3960-3984`). `tide-asgard-realm.sh check` flags this |
+| Server certificate requests stuck in `DRAFT` | The realm request they depend on was denied | Cancel them; re-enrol with fresh adapter downloads |
+| Second replica of a backend: `Failed to enroll certificate: Forbidden` | Both replicas used one adapter download. Each download mints a new single-use token (one-week TTL) and supersedes the previous one | One download per replica, in order |
+| `503`, `ResourceCertificateRevoked` / `ResourceCertificateClientMismatch` | Revoked certificate, or key files from another client | Delete `resource.key`, `resource.crt`, `root.crt`; re-enroll with a fresh `enrollment_token` |
+| `401`, `WWW-Authenticate: DPoP error="DelegationProofNotFound"`, browser never retries | tidecloak-js older than `fd6c41f` (it sends `DPoP-Resource-Delegation` and waits for `DPoPDelegationProofNotFound`), published `@tidecloak/js`, plain `fetch` or `secureFetch` | `IAMService.fetch` from tidecloak-js `main-asgard-merge` `>= fd6c41f`, rebuilt (GAP-075) |
+| `DelegationProofNotFound` thrown inside a lock/exchange call | The action lacks `[RequireExchangeApproval]`, or it is a minimal-API endpoint (the attribute is an MVC filter) | Add it on a controller/action; `ApprovalRequirement.TideEnabled` for locking |
+| `401`, `error="DelegationInvalid"` | Delegation stale (> window), from the future, signed by another key, addressed to another backend (`spt`), `ath` for another token, `typ` wrong, or private key in `jwk` | Let `IAMService.fetch` re-sign; check clocks; check the backend's identity |
+| `401 invalid_token`, "DPoP-bound token requires the DPoP authentication scheme, not Bearer" | A DPoP-bound token sent as `Bearer` | Send through `IAMService.fetch` |
+| `400 invalid_request` | DPoP-bound token without a `DPoP` proof, or two proofs | Send exactly one proof |
+| `400 invalid_dpop_proof` | Proof `htm`/`htu`/`iat`/`ath` wrong, unsigned, HS256, or private `jwk`. Behind a proxy: `htu` rebuilt from the proxied scheme/host | Fix the client; `UseForwardedHeaders` behind a proxy |
+| `401`, "The token was not bound to a DPoP or mTLS authorization" | Unbound token (no `cnf`) | The client must request DPoP-bound tokens (`dpopConfig`); the public client needs `dpop.bound.access.tokens` |
+| `401 invalid_token`, "A certificate-bound token was sent with a different TLS client certificate" | Certificate-bound token replayed on another connection | Only the backend that holds the certificate can use it |
+| TLS handshake dropped by an `Binding.mTLS` backend | Caller presented no certificate, or one not issued by this realm's CA; or a proxy terminates TLS in front | Same realm; terminate TLS at Kestrel |
+| `InvalidOperationException: Only DPoP token exchange is supported` | Exchange, `Lock()` or `Unlock()` on a request that did not arrive as `Authorization: DPoP` + `DPoP` (for example a backend reached over mTLS) | By design: TideCloak also refuses (501) a certificate-bound subject token. Do it in the first backend; see the playbook, Step 11 |
+| Unlock: `No role found for {tag} tag/resource in doken` (the app shows a bare 500 `Not enough orks returned an ok response`; each ORK answers `TIDE-ORK-INTERNAL-UNEXPECTED`) | Caller lacks `_tide_<tag>.decrypt` (SimpleTagBasedDecryption:1). Lock needs only `.encrypt`, so lock works and unlock fails. MEASURED 2026-10-23 | Grant the role (a change request on IGA), sign in again |
+| `HttpRequestException: Token exchange failed: BadRequest - {"error":"invalid_request","error_description":"Requested audience not available: <id>"}` from `GetHttpClient(id)` | The calling backend's client has no audience mapper for `<id>`. The called backend receives nothing. MEASURED 2026-10-23 | Add an audience mapper for `<id>` on the calling backend's client (a change request on IGA), sign in again. Playbook Step 1 and Step 11 |
+| Unlock: `encrypted data signature failed` | Tags differ from the lock-time tags, or the cipher is from another realm key | Send the stored lock-time tags |
+| Unlock: `Policy supplied a model id for ...` / `ContractValidationException` | The policy lacks `UseForDecryption()`, or is not PRIVATE | Redeploy the policy with `UseForDecryption()` (playbook Step 9) |
+| Lock or unlock: `Not enough orks returned an ok response` on a small local network | `thresholdT` missing from (or hand-edited in) the backend adapter config; the ORK client then assumes 14 | Re-download the adapter config; do not edit `thresholdT`. Only direct `Ork.Clients` users pass `networkThreshold` |
+| `POST /tide-policy/add` → 400 "can only be signed by the tide-realm-admin quorum" | The realm is still first-admin | Grant `tide-realm-admin` first (the realm becomes multi-admin), then deploy the policy |
+| Browser: CORS error / `Failed to fetch` on `/protocol/openid-connect/token` right after login | ORK signing failed and TideCloak answered 502 without CORS headers (tidecloak-override `DefaultTokenManager.java:419-427`; unfixed on `main` too, 2026-10-23). MEASURED 2026-10-22 | Read TideCloak (`Tide ORK signing failed during token encode`) and ORK logs. Often T-28 |
+| `InvalidOperationException: The Asgard client for '<id>' only makes mTLS requests, so '<url>' has to be an https url.` | `GetHttpClient(id)` called with `http://` | Use `https://` |
+| `ArgumentException: '<id>' is not a client id the realm CA certifies` | `GetHttpClient` id outside `[A-Za-z0-9_-]{1,60}` | Use the called backend's client id, fixed in code |
+| `401`, `Tide error="TideSessionKeyNotFound"` | Token has no `t.ssk` claim | Tide-secured delegation needs a Tide-authenticated session |
+| `401`, `Tide error="TideSessionKeyError"` | The enclave witness signature does not verify under `t.ssk`; or ORK, TideCloak and Asgard come from different generations (`t.ssk` is base64url since idp-extensions `2c6928f` / ork `f563fdfc`) | Upgrade ORK, TideCloak and Asgard together |
+| `Unable to resolve service for type IAspAsgardService` | `AddAsgard()` without `.RequireTokenBinding(...)` | Add it, with a non-zero binding |
+| `Unable to resolve service for type TidecloakPolicyProvider` | Asgard registers only `IPolicyProvider` | `builder.Services.AddScoped<TidecloakPolicyProvider>()` |
+| `The TLS handshake with Tidecloak at '...' failed` / `Name or service not known` | The `{realm}.client.{host}:8443` vhost is missing or not resolvable | Publish it; locally add `127.0.0.1 {realm}.client.localhost` to `/etc/hosts` |
+| Bare 500 instead of any of the above | `app.UseExceptionHandler()` missing | Register it; Asgard's `IExceptionHandler` needs it |
 
-The most common trigger is uncommenting `useDPoP: { mode: "strict", alg: "EdDSA" }` in the SPA's `kc.init({...})` call. The moment the SPA starts sending `Authorization: DPoP <token>` + `DPoP: <proof>` headers, every controller that calls `ExchangeToken` 500s.
+Renames at asgard `12a4591`: `DPoPDelegationProofNotFound` → `DelegationProofNotFound`,
+`DPoPDelegationInvalid` → `DelegationInvalid`, `ApprovalRequirement.DPoP`/`TideSecuredDPoP` →
+`Basic`/`TideEnabled`. `DPoPModes` is gone: binding is mandatory once `RequireTokenBinding` is called.
 
-**Fix:** Disable browser DPoP until the SDK ships a DPoP-aware exchange path. The DPoP proof-validation service (`DPoPProofValidationService`) is fully implemented for **inbound** DPoP, but its registration helper `.WithDPoP(...)` is commented out — so DPoP today requires manual service wiring on inbound requests AND no DPoP on token exchange.
-
-**Verification:** With `useDPoP` disabled, exchange succeeds. With DPoP on, the 500 is reproducible.
-
-VERIFIED (asgard `TokenExchangeService.cs:28-35` routes to stub at line 93).
+VERIFIED (asgard `12a4591`: `RequireExchangeApproval.cs`, `TokenExchangeService.cs`,
+`AsgardJwtBearerPostConfigureOptions.cs`, `TokenValidationHandler.cs`, `ClientMTLSAndExchangeHandler.cs`,
+`AsgardException.cs`; the status codes are the vendor's negative suite `tests/aspnet/tests/negative.spec.ts`,
+not re-run by the pack). The generation mismatch rows: platform owners' source reads.
 
 ---
 
-## T-25: ASP.NET Core 401 with Audience Mismatch
+## T-25: ASP.NET Core 401 or Exchange 400 from an Audience Mismatch
 
 **Symptoms:**
 - 401 on every browser-issued request despite a valid token.
-- Token decodes correctly but `aud` claim does not include the backend client ID.
+- Or: login works, but token exchange returns 400 from TideCloak.
+- The token's `aud` does not include the backend client id.
 
-**Cause:** The browser's public client (`browser-login-page`) issues tokens with itself as the audience. The .NET backend's confidential client (`backend`) rejects tokens that do not list `backend` in `aud`.
+**Cause:** The public client issues tokens without the backend in `aud`. The backend rejects them,
+and Token Exchange v2 refuses a subject token that does not already carry the requesting client in
+`aud`.
 
-**Fix:** Add an audience mapper to the browser client's dedicated client scope.
+**Fix:** Add an `oidc-audience-mapper` to the public client with `included.client.audience = <backend
+client id>` and `access.token.claim = true`. Also set `standard.token.exchange.enabled = true` on the
+backend client.
 
-- Realm -> Clients -> `browser-login-page` -> Client scopes -> `browser-login-page-dedicated` -> Add mapper -> By configuration -> Audience.
-- Name: `backend-mapper`. Included Client Audience: `backend`. Save.
+**Verification:** Decode an SPA-issued access token; `aud` contains the backend id. After exchange,
+the new token has `azp = <backend client id>`.
 
-**Verification:** Decode an SPA-issued token (e.g. at jwt.io); confirm `aud` array contains `backend`.
-
-VERIFIED (asgard `README.md:55-62`).
+VERIFIED (asgard `tests/aspnet/recipes/mtls-exchange.recipe.json`, `mtls-exchange.spec.ts:244-258`).
 
 ---
 
@@ -1909,3 +1955,46 @@ appears instead of a silent stall. After allowing pop-ups, the action completes.
 `registerPopupErrorCallback(() => {})` brings back the silent stall this feature exists to remove.
 Under a strict CSP without `style-src 'unsafe-inline'`, the notice's inline `style=""` attributes
 are blocked: it still appears and works, just unstyled. INFERRED.
+
+---
+
+## T-28: Every User Locked Out of One Client — "Attested unit signature validation failed"
+
+**Symptoms:**
+- Sign-in to **one** client fails for **every** user. Other clients still work.
+- Every ORK answers `Attested unit signature validation failed`.
+- It started right after a group-membership (`groups`) protocol mapper was added to that client while
+  IGA was on. The admin console's "Add an app" designer (idp-extensions `main-asgard-merge`) does this
+  for every existing client, one change request at a time.
+
+**Cause:** On a TideCloak built from tidecloak-iga-extensions `main-asgard-merge` (up to `6cae16b`),
+the group-membership mapper changes its cached config at token time. The exported attested unit then
+differs from the one the ORKs signed, and every sign-in is refused. VERIFIED (iga-extensions owner's
+source read).
+
+Create-time mappers:
+- A mapper shipped **inside the client-create change request**, or present **before** IGA is enabled
+  (the adopt-scan attests it), was safe on the 2026-10-15 build: ORK-signed tokens carried `groups`.
+  MEASURED.
+- On iga-extensions `6cae16b` (2026-10-22), a client created with the mapper **before IGA** still
+  locked out every user, with the same error. MEASURED (fresh realm, two clients compared: the one
+  without a groups mapper signed in). So do not rely on the create-time path. Check the build has
+  `064731c`.
+- The admin console's "Add an app" designer creates the mapper without `multivalued`, which is what
+  the token-time config change touches. VERIFIED (idp-extensions source).
+
+**Fix:**
+- **Fix version:** iga-extensions `origin/main` `064731c` (PR #139, "Build protocol_mapper unit
+  config from the stored row"). It is **not** on `main-asgard-merge`.
+- **Recovery:** remove the mapper. File a `REMOVE_PROTOCOL_MAPPER` change request for it, approve and
+  commit it. Sign-in works again. MEASURED locally 2026-10-14.
+- **Prevention on an affected build:** add the `groups` mapper only in the client-create request, or
+  before IGA. The Asgard scaffold's `tide-asgard-realm.sh` does this, and refuses to add one to an
+  existing client under IGA unless `ALLOW_GROUPS_MAPPER_ON_EXISTING_CLIENT=1`. Do not run the "Add an
+  app" designer against existing clients on an affected build.
+
+**Verification:** After removal, a user signs in to that client again. After a fixed build (or a
+create-time mapper), a fresh token carries `groups`.
+
+**Do not** retry the sign-in, rotate keys, or re-approve the same change request. The attested unit
+stays wrong until the mapper is removed or TideCloak is upgraded. See AP-92.

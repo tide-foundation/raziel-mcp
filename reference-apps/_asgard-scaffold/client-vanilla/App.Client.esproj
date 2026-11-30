@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.VisualStudio.JavaScript.SDK/1.0.6887863">
+  <PropertyGroup>
+    <!-- run package.json's build script on build -->
+    <ShouldRunBuildScript>true</ShouldRunBuildScript>
+    <!-- the server's web root, so it serves the page itself (same origin: DPoP htu and the relay page just work) -->
+    <BuildOutputFolder>$(MSBuildProjectDirectory)\__REL_TO_SERVER__\wwwroot</BuildOutputFolder>
+  </PropertyGroup>
+</Project>

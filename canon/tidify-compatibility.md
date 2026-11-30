@@ -48,7 +48,7 @@ Two distinct failure modes, and the second is sneakier:
 |---|---|---|
 | Node **`jose`** | **Yes** | `EdDSA` in its type surface; this is what the pack's `createLocalJWKSet` path uses |
 | Node **`jsonwebtoken`** | **NO** | Its algorithm allowlist is `HS*/RS*/ES*/PS*` only — **zero** occurrences of `EdDSA`/`ed25519` in the shipped bundle |
-| .NET **`Microsoft.IdentityModel.Tokens`** | **NO** | T-23. `Tide.Asgard.Core` ships an EdDSA `SignatureProvider` *specifically because* the stock stack lacks one — wire `IssuerSigningKey = Utils.GetEd25519IssuerKey(...)` |
+| .NET **`Microsoft.IdentityModel.Tokens`** | **NO** | T-23. `Tide.Asgard.Core` ships an EdDSA `SignatureProvider` *specifically because* the stock stack lacks one — since asgard `12a4591`, `builder.AddAsgard(...).RequireTokenBinding(...)` wires it (`GetEd25519IssuerKey` is internal now) |
 
 `jsonwebtoken` is one of the most widely used JWT libraries in Node. An app built on it **cannot
 verify a TideCloak token** without swapping libraries. That is a code change, and it is not a small one
@@ -111,7 +111,7 @@ Even with an EdDSA-capable verifier, these constrain how much of an app can be t
 | **DPoP is four pieces of client wiring** | Relay page, wildcard rewrite, per-path CSP + `Allow-CSP-From`, and `secureFetch` with absolute URLs | I-12, AP-62, AP-70/71/73/74 |
 | **Post-auth handler at `/auth/redirect`** | Not `/auth/callback`. Omitting it 404s **silently** | I-16, AP-REDIR-01 |
 | **The SDK surface is NOT keycloak-js** | `@tidecloak/*` only partially overlaps. `tokenParsed` does not exist; use `getValueFromToken(key)` | AP-69 |
-| **asgard .NET + IGA** | The .NET SDK does not work against IGA-enabled realms today — so a .NET app cannot have both governance and Tide auth | `protect-aspnet-core-asgard.md` |
+| **asgard .NET availability** | Asgard (`main-asgard-merge`) **requires** IGA (certificate enrollment is an IGA change request), a `tide-mtls` backend client, DPoP from tidecloak-js branch `main-asgard-merge`, and the private ORK source to build. NuGet 0.1.0 is the old API. A .NET backend is PARTIALLY TIDIFIABLE at best for an external team today (GAP-075) | `protect-aspnet-core-asgard.md` |
 | **Non-browser clients** (native/mobile/desktop) | Must host a browser context for the enclave | GAP-063/064 |
 
 ---

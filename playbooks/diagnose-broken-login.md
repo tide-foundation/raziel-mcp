@@ -110,9 +110,12 @@ test -f pages/auth/redirect.tsx && echo "Found" || echo "Missing"
 # TideCloak Admin → Clients → {client} → Settings → Valid Redirect URIs
 ```
 
-**Fix**: Add app URL to valid redirect URIs:
-- `http://localhost:3000/*` (dev)
-- `https://app.example.com/*` (prod)
+**Fix**: Add the app's EXACT redirect URIs (the SDK redirects to `/auth/redirect`):
+- `http://localhost:3000/auth/redirect` and `http://localhost:3000/silent-check-sso.html` (dev)
+- `https://app.example.com/auth/redirect` and `https://app.example.com/silent-check-sso.html` (prod)
+
+Do not "fix" it with `/*`. A wildcard lets any page on the origin receive an authorization code
+(AP-94).
 
 ---
 

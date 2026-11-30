@@ -160,16 +160,17 @@ Replace `REALM_NAME` and `CLIENT_NAME` with your values. Replace `CLIENT_APP_URL
       "clientId": "CLIENT_NAME",
       "enabled": true,
       "redirectUris": [
-        "CLIENT_APP_URL",
-        "CLIENT_APP_URL/*",
-        "CLIENT_APP_URL/silent-check-sso.html",
-        "CLIENT_APP_URL/auth/redirect"
+        "CLIENT_APP_URL/auth/redirect",
+        "CLIENT_APP_URL/silent-check-sso.html"
       ],
       "webOrigins": ["CLIENT_APP_URL"],
       "standardFlowEnabled": true,
       "implicitFlowEnabled": false,
       "publicClient": true,
       "fullScopeAllowed": true,
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
       "protocolMappers": [
         {
           "name": "Tide User Key",
@@ -290,6 +291,12 @@ Replace `REALM_NAME` and `CLIENT_NAME` with your values. Replace `CLIENT_APP_URL
   ]
 }
 ```
+
+The `groups` mapper above is in the realm **before** IGA is enabled, so the adopt-scan attests it
+safely. Do not add it later to an **existing** client while IGA is on, on TideCloak built from
+iga-extensions `main-asgard-merge` (up to `6cae16b`). That locks every user out of the client with
+`Attested unit signature validation failed`. Recovery is a `REMOVE_PROTOCOL_MAPPER` change request
+(T-28, AP-92).
 
 ---
 

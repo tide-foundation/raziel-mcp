@@ -1,0 +1,15 @@
+{
+  "name": "__CLIENT_PKG__",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "node check-tidecloak-js.mjs && vite build"
+  },
+  "dependencies": {
+    "@tidecloak/js": "file:__TIDECLOAK_JS__"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}

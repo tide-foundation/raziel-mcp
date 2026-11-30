@@ -31,10 +31,8 @@
       "clientId": "CLIENT_NAME",
       "enabled": true,
       "redirectUris": [
-        "CLIENT_APP_URL",
-        "CLIENT_APP_URL/*",
-        "CLIENT_APP_URL/silent-check-sso.html",
-        "CLIENT_APP_URL/auth/redirect"
+        "CLIENT_APP_URL/auth/redirect",
+        "CLIENT_APP_URL/silent-check-sso.html"
       ],
       "webOrigins": ["CLIENT_APP_URL"],
       "standardFlowEnabled": true,
@@ -43,6 +41,7 @@
       "fullScopeAllowed": true,
       "attributes": {
         "dpop.bound.access.tokens": "true",
+        "pkce.code.challenge.method": "S256",
         "tide.createdViaConsole": "true"
       },
       "protocolMappers": [

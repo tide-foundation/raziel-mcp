@@ -34,6 +34,16 @@ match_keywords:
   - assigned to a case
   - assigned to a record
   - assigned to a patient
+  - assigned to this assessment
+  - assigned to this case
+  - assigned to this record
+  - assigned to this patient
+  - assigned to the assessment
+  - assigned to the case
+  - clinician assigned
+  - assessor assigned
+  - reviewer assigned
+  - caseworker assigned
   - assigned clinician
   - assigned assessor
   - assigned reviewer
