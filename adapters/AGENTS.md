@@ -35,7 +35,7 @@ These are not recommendations. Violating any of these defeats Tide's security mo
 6. **CSP for SWE iframe**: `frame-src '*'` required. Without it, login and E2EE silently fail. (I-06)
 7. **DPoP is a bidirectional lockstep**: Server-side (`dpop.bound.access.tokens: true` in realm template) and client-side (`useDPoP` inside config object, not as JSX prop) must be enabled simultaneously. Use `IAMService.secureFetch` with `await IAMService.getToken()` for API calls (async — must be awaited). The SDK detects the Bearer header and upgrades it to DPoP scheme with proof attached. Absolute URLs required. See `canon/anti-patterns.md` for the `appFetch` wrapper pattern. (I-12)
 8. **No single point of bypass**: No admin, server, or ORK can unilaterally bypass threshold enforcement. (I-09)
-9. **E2EE requires online Fabric**: No offline decryption. No server-side decryption. (I-11)
+9. **E2EE requires online Fabric**: No offline decryption. Browser-E2EE data is never decrypted on a server. If the backend must read the data, Tide's option is Asgard `Lock`/`Unlock` on an ASP.NET Core backend (not E2EE). Never an app-held key. (I-11, AP-96)
 10. **`_tide_enabled` role required**: All Tide users need a `_tide_*` role for the voucher system. Declare `_tide_enabled` in realm.json. (I-14)
 11. **Post-auth redirect handler required**: A real page must exist at the configured `redirectUri` path. Without it, login completes at TideCloak but the user lands on a 404. See `canon/redirect-handler.md`. (I-16)
 

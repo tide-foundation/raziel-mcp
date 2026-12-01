@@ -481,7 +481,26 @@ Change requests carry a cryptographic expiry enforced by the Tide enclave; after
 
 ## I-11: E2EE Requires Online Fabric Access
 
-**Rule**: Hermetic E2EE decryption requires live Fabric threshold participation. No offline decryption. No server-side decryption. **VERIFIED** (hermetic-e2ee.md, tier2-protocol-hermetic-e2ee.mdx)
+**Rule**: Hermetic E2EE decryption requires live Fabric threshold participation. No offline decryption. Data encrypted with browser E2EE (`doEncrypt`) is never decrypted on a server. **VERIFIED** (hermetic-e2ee.md, tier2-protocol-hermetic-e2ee.mdx)
+
+**Scope — this is not "Tide cannot decrypt on a backend".** Tide has a second, server-trusted feature:
+**Asgard locking** (ASP.NET Core only). The backend calls `CreateLockContext().UsePolicy(id).Lock()` /
+`.Unlock()`. The ORKs gate each call by policy and caller; the network key never exists whole; the
+backend sees the plaintext. VERIFIED (asgard `main` @ `a77fd5a`, `AspLockContext.cs`). MEASURED
+2026-11-30 on a local 5-ORK stack, NuGet 0.1.1 and source: lock 200, backend → backend unlock 200, a
+caller without the role refused.
+
+| The server must... | Use | Not |
+|---|---|---|
+| never see the plaintext | browser E2EE (`doEncrypt`/`doDecrypt`) | Asgard |
+| read the plaintext (server search, an agent, a downstream service) | Asgard `Lock`/`Unlock` on an ASP.NET Core backend (`protect-aspnet-core-asgard` Step 8/8b) | an app-held key (AP-96) |
+
+There is no Node / Next.js / Python equivalent of Asgard locking. A non-.NET app that needs backend
+decryption adds an ASP.NET Core service for it, or redesigns to browser E2EE. It never falls back to a
+key the app holds (`AES` key in `.env`, a KMS key the app can use alone): that is a whole key (I-01).
+Asgard locking needs IGA on, a logged-in caller (it exchanges their token), and a policy with
+`UseForDecryption()`. A job with no user behind it cannot unlock. INFERRED (every documented path
+exchanges a caller's token).
 
 **What this means**:
 - `doDecrypt()` sends request to Fabric ORKs
@@ -503,7 +522,10 @@ grep -r "doDecrypt" src/ | grep -i "offline\|fallback\|cache"
 # Should find ZERO offline decrypt fallback
 ```
 
-**Consequence of violation**: Offline decryption requires storing session keys locally, defeating threshold enforcement. Server-side decryption requires exposing plaintext to server, defeating E2EE.
+**Consequence of violation**: Offline decryption requires storing session keys locally, defeating threshold enforcement. Decrypting browser-E2EE data on a server exposes plaintext to the server, defeating E2EE.
+
+**Common failure**: reading "no server-side decryption" as a ban on every backend design, then
+building an app-held AES key instead. That is worse than both Tide options. See AP-96.
 
 **Related invariants**: I-02 (Threshold), I-09 (No Single Bypass)
 

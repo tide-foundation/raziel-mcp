@@ -86,9 +86,10 @@ Wire an ASP.NET Core (.NET 10) API to TideCloak with the **Asgard** SDK. Asgard 
   [verify-jwt-server-side.md](verify-jwt-server-side.md).
 - **No user is in the loop:** a cron job, a CLI, or a service account. Every delegation chain
   starts from a browser user's DPoP-bound token. A backend can delegate onward to another backend
-  (Step 11), but it cannot start a chain on its own. VERIFIED: Asgard's `TokenExchangeService.cs:52-59`
-  requires an inbound DPoP request, and TideCloak answers a certificate-bound subject token with 501
-  (idp-extensions `DPoPTokenExchangeProvider.java:314-346`).
+  (Step 11), but it cannot start a chain on its own. VERIFIED (asgard `a77fd5a`):
+  `TokenExchangeService.cs:42-71` exchanges only the inbound caller's token, either `DPoP` with
+  `cnf.jkt` (from a browser) or `Bearer` with `cnf.x5t#S256` (from another Asgard backend). Both trace
+  back to a logged-in user. The same holds for `Lock()` and `Unlock()`, which exchange first.
 - You cannot get the ORK source (Source status).
 
 ## Status classifications
@@ -369,8 +370,9 @@ embedded page at `/tide_dpop/iss/{hex(issuer)}/aud/{hex(publicClientId)}/tide_dp
 - **At `12a4591` and `4f41371` the embedded page was unchanged** (git blob `2bcd4836`).
 - **From `8b5d81b` (asgard `main`) the embedded page is the known-good page** (9120 bytes, sha256
   `9d7844b9…a757`), and `UseTide_over_DPoP` sends a CSP whose script hash is `sha256-utc6Ureb…`, the
-  one the enclave pins. VERIFIED by reading and hashing. A login through it is not yet measured.
-- **Until measured, serve the pack's known-good page** (`tide_dpop_asset`, sha256 `9d7844b9…a757`) at
+  one the enclave pins. VERIFIED by reading and hashing. MEASURED 2026-11-30: a login through
+  `UseTide_over_DPoP` (NuGet 0.1.1) completes, with no CSP errors.
+- **On older Asgard (before `8b5d81b`), serve the pack's known-good page** (`tide_dpop_asset`, sha256 `9d7844b9…a757`) at
   that path:
   - GET only, hex compared case-insensitively (the enclave sends lowercase; Asgard computes uppercase).
   - Headers `Content-Security-Policy: default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'`,
@@ -583,8 +585,13 @@ byte[] cipher = response.GetLockedItemById("dob").Cipher.ToArray();   // store t
   config's `Keycloak:thresholdT` (3 on a 5-ORK local network) to the ORK client, replacing its default
   of 14 (ork `BaseNetworkClientManager.cs:20`). Use the downloaded adapter config as is; do not
   hand-edit or drop `thresholdT`. Only code that uses `Ork.Clients` directly, without Asgard, must pass
-  `networkThreshold` itself. VERIFIED (source read). Lock and unlock end to end are not yet measured by
-  the pack.
+  `networkThreshold` itself. VERIFIED (source read). MEASURED 2026-11-30 (local 5-ORK stack, NuGet
+  0.1.1 and source `a77fd5a`): lock returns 200 and a cipher; unlock returns the plaintext to a caller
+  with `_tide_<tag>.decrypt`.
+- **A refused lock or unlock is a 500, not a 403.** A caller without the role gets `Not enough orks
+  returned an ok response`. Catch it and return 403 yourself. MEASURED 2026-11-30.
+- **The policy needs a `tide-realm-admin` to sign it** under multiAdmin IGA: the change request
+  waits for that approval in the enclave. MEASURED 2026-11-30.
 
 ## Step 8b: Unlock data for an authorized caller
 
@@ -794,9 +801,9 @@ Rules:
     subject token bound by exactly one of `cnf.jkt` or `cnf.x5t#S256`, and refuses both or neither
     with 400. The delegator's certificate (EC P-256) checks the delegation proof.
 
-  VERIFIED by source; A → B → C is **not yet measured** by the pack. Until it is, keep the earlier
-  design rule where it costs little: let the first backend do what must be done as the user. Both
-  ORK/TideCloak and Asgard must be new enough on the same stack.
+  VERIFIED by source. MEASURED 2026-11-30: the vendor's `ResourceToResourceDelegation` (browser →
+  web backend → analytics service → unlock) returns the summary to a caller with the role, from
+  NuGet 0.1.1 and from source. Both ORK/TideCloak and Asgard must be new enough on the same stack.
 - **Do not copy the vendor example's other endpoints.** In
   `Examples/ResourceToResourceDelegation/WebApplication/WebApp.Server/Program.cs`, `MedicalSummary`
   and `AverageAge` (`:134-145`, `:183-191`) call `GetHttpClient("agent")` with `http://` URLs while the
@@ -1025,8 +1032,9 @@ Found by reading the source. Report them upstream; work around them until fixed.
 - **Do not pass a client id from the request to `GetHttpClient`.** Use fixed ids.
 - **Do not trust a backend certificate because the realm CA signed it.** Check `CN=client_<id>`.
 - **Do not copy the vendor example's `GetHttpClient("agent")` / `http://` endpoints.**
-- **Do not design a delegation chain deeper than browser → backend → backend.** The second backend
-  cannot exchange, lock or unlock (Step 11; TideCloak answers 501).
+- **Do not run a delegation chain on asgard older than `a77fd5a` or TideCloak older than
+  idp-extensions `ab7f552`.** There the second backend cannot exchange, lock or unlock (TideCloak
+  answers 501). From those versions it can (Step 11; MEASURED 2026-11-30).
 - **Do not add a groups mapper to an existing client under IGA** on TideCloak without iga-extensions
   `064731c`. Ship it in the client-create request (AP-92).
 - **Do not commit `enrollment_token` or the key files.** Asgard's own examples commit dev tokens.

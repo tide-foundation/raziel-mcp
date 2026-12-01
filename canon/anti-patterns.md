@@ -1678,6 +1678,7 @@ The org is `tideorg`, not `tidecloak`. And `tidecloak-dev` is the only image thi
 | AP-93 | **CRITICAL** | Low | **Hard** — every request works; nothing shows the binding is not checked |
 | AP-94 | **HIGH** | Low | **Hard** — login works perfectly; the gap only shows when someone abuses it |
 | AP-95 | Medium | **HIGH** | Medium — every request approves cleanly; backends then distrust each other or wait forever |
+| AP-96 | **CRITICAL** | **HIGH** | **Hard** — encryption round-trips; nothing shows the key is whole on the server |
 
 > AP-38 through AP-59 predate this table and are not classified here. Treat the omission as a known
 > gap in this section, not as an assessment of low severity.
@@ -1731,9 +1732,14 @@ The org is `tideorg`, not `tidecloak`. And `tidecloak-dev` is the only image thi
 3. Backend must only verify JWTs, never receive credentials
 
 ### If AP-22 detected (Server-side decryption)
-1. Move all decryption to the browser via `iam.doDecrypt()`
-2. Server stores and serves ciphertext only
-3. Verify no plaintext exists in server logs or responses
+First decide whether the server may see this data (I-11 table). Do not assume.
+- **Promised end-to-end encrypted:**
+  1. Move all decryption to the browser via `iam.doDecrypt()`
+  2. Server stores and serves ciphertext only
+  3. Verify no plaintext exists in server logs or responses
+- **The server must read it (server search, an agent, a report):** replace the server key with Asgard
+  `Lock()`/`Unlock()` on an ASP.NET Core service (`protect-aspnet-core-asgard` Step 8/8b). Never keep
+  an app-held key (AP-96). Verify a caller without `_tide_<tag>.decrypt` gets no plaintext.
 
 ### If AP-31 detected (Direct DB writes)
 1. Replace all direct DB role/permission writes with IGA change request API
@@ -3714,4 +3720,48 @@ dotnet run --project ApiA & dotnet run --project ApiB & dotnet run --project Api
 - Each backend logs `Resource identity enrolled`.
 
 **Related:** `playbooks/protect-aspnet-core-asgard.md` Step 6, T-24, AP-89.
+
+---
+
+## AP-96: An App-Held Key Because "Tide Can't Decrypt on the Backend"
+
+**Severity: CRITICAL. Blast radius: every record. Whoever reads the server's environment reads all
+the data.**
+
+The agent needs the backend to read encrypted data (server search, an AI agent, a report). It reads
+I-11 ("browser E2EE data is never decrypted on a server"), or inspects `Tide.Asgard.Core` 0.1.0 and
+finds no lock API, and concludes Tide cannot do it. It then writes its own encryption with a key in
+the server environment. OBSERVED 2026-11-30 (a Next.js notes app: AES-256-GCM, `NOTES_MASTER_KEY` in
+`.env`).
+
+Both premises are wrong:
+- **Tide does backend locking.** Asgard `CreateLockContext().UsePolicy(id).Lock()` / `.Unlock()` on
+  ASP.NET Core. VERIFIED (asgard `main` @ `a77fd5a`). MEASURED 2026-11-30 (NuGet 0.1.1 and source).
+- **The lock API is not in `Tide.Asgard.Core`.** It is in `Tide.Asgard.AspNetCore.Authentication`
+  (`IAspAsgardService.CreateLockContext`). NuGet 0.1.0 of either package is the old API. Use 0.1.1.
+- **Asgard needs IGA on**, not off. Policy management and certificate enrolment are IGA change
+  requests (`protect-aspnet-core-asgard`).
+
+**Wrong:**
+```typescript
+// Next.js route: the key is whole, on one server, readable by anyone with the env
+const key = Buffer.from(process.env.NOTES_MASTER_KEY!, "base64");
+const plaintext = aesGcmDecrypt(key, row.iv, row.cipher, aad);
+```
+
+**Correct:** ask the user which property they need, then use the matching Tide feature.
+1. **The server must read the data:** an ASP.NET Core service with Asgard. `tide_asgard_scaffold`,
+   scenario `aspnet-locked-user-data`, playbook `protect-aspnet-core-asgard` Step 8/8b. The rest of
+   the app may stay in Next.js and call it. The backend sees plaintext; this is not E2EE.
+2. **The server must never read it:** browser E2EE (`doEncrypt`/`doDecrypt`), `setup-forseti-e2ee`.
+   Server-side search and a backend agent stop working by design. Say so.
+3. Neither fits: tell the user Tide does not cover it. Do not present an app-held key as Tide.
+
+**Verification:**
+- `grep -rnE "createCipheriv|createDecipheriv|subtle\.(en|de)crypt|AesGcm|_MASTER_KEY|ENCRYPTION_KEY" src/`
+  finds nothing outside a vendored SDK.
+- In the Asgard design, a caller without `_tide_<tag>.decrypt` gets no plaintext (today a 500,
+  `Not enough orks returned an ok response`), and a caller with it gets the record.
+
+**Related:** I-01, I-11, AP-22, `playbooks/protect-aspnet-core-asgard.md` Step 8/8b.
 

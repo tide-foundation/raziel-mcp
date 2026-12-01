@@ -1328,13 +1328,20 @@ inventing OIDC wiring.
 > the ORK client, so it no longer needs the private ORK source. It still needs tidecloak-js
 > `main-asgard-merge` `>= fd6c41f` (no published `@tidecloak/js` answers its delegation challenge), and
 > ORK and TideCloak from the same generation. NuGet 0.1.0 is the old API. Treat it as early access
-> (GAP-075). VERIFIED (source and package contents); 0.1.1 not yet measured by the pack.
+> (GAP-075). VERIFIED (source and package contents). MEASURED 2026-11-30 on a local 5-ORK stack, from
+> NuGet 0.1.1 and from source: `UseTide_over_DPoP` login, lock, unlock, and browser → backend →
+> backend → unlock all pass. The source build at `a77fd5a` needs a fix first (Packages, below).
+>
+> **Backend encryption and decryption are supported** — `IAspAsgardService.CreateLockContext()` →
+> `Lock()` / `Unlock()`. They are in `Tide.Asgard.AspNetCore.Authentication`, **not** in
+> `Tide.Asgard.Core`: inspecting the Core package alone shows no lock API (AP-96). Asgard needs IGA
+> **on**.
 
 ### Packages
 
 | Package | Source | Purpose | Status |
 |---------|--------|---------|--------|
-| `Tide.Asgard.AspNetCore.Authentication` | asgard `main` (>= `a77fd5a`) as `<ProjectReference>`, or **NuGet 0.1.1** (2026-11-19, new API, ORK client bundled; not yet measured by the pack). NuGet 0.1.0 is the OLD API | `AddAsgard` + `RequireTokenBinding` (EdDSA, DPoP and mTLS token binding), `IAspAsgardService` (lock and unlock, `ExchangeContextTokenForApplicationToken`, `GetHttpClient(id)`), `RequireExchangeApproval`, `ITokenExchangeService`, `TidecloakPolicyProvider`, `UseTide_over_DPoP` | VERIFIED (source @ `a77fd5a`) |
+| `Tide.Asgard.AspNetCore.Authentication` | asgard `main` (>= `a77fd5a`) as `<ProjectReference>`, or **NuGet 0.1.1** (2026-11-19, new API, ORK client bundled; MEASURED 2026-11-30). From source at `a77fd5a` the examples fail to build (`CS0246`/`CS0234`/`CS0012`: `PrivateAssets="all"` hides `Ork`, `Cryptide` and `Tide.Asgard.Core` from them); prefer the NuGet package. NuGet 0.1.0 is the OLD API | `AddAsgard` + `RequireTokenBinding` (EdDSA, DPoP and mTLS token binding), `IAspAsgardService` (lock and unlock, `ExchangeContextTokenForApplicationToken`, `GetHttpClient(id)`), `RequireExchangeApproval`, `ITokenExchangeService`, `TidecloakPolicyProvider`, `UseTide_over_DPoP` | VERIFIED (source @ `a77fd5a`) |
 | `Tide.Asgard.Core` | Same repo | EdDSA provider, `PolicyBuilder`, `IAsgardCache`, `AsgardException` | VERIFIED (source) |
 | `Ork.Clients`, `Ork.Models` | `tide-foundation/ork` (not public); bundled inside NuGet 0.1.1 | Tide network client used for locking and unlocking (`>= 70e0c77f` for `Lock(options)`/`Unlock`) | VERIFIED dependency |
 
@@ -1377,9 +1384,10 @@ builder.Services.AddProblemDetails();
 - **Authorization.** `[Authorize]` and `[RequireExchangeApproval]` authenticate and capture consent.
   Role checks are yours.
 - **Start a chain without a user.** Delegation starts from a browser user's DPoP-bound token. A backend
-  can call another Asgard backend for that user (`GetHttpClient(id)`, mTLS). A backend reached over
-  mTLS cannot itself exchange, lock or unlock: VERIFIED (`TokenExchangeService.cs:52-59`; TideCloak
-  answers a certificate-bound subject token with 501).
+  can call another Asgard backend for that user (`GetHttpClient(id)`, mTLS). From asgard `a77fd5a`
+  and idp-extensions `ab7f552`, that backend can itself exchange, lock and unlock (`Bearer` +
+  `cnf.x5t#S256`). VERIFIED (`TokenExchangeService.cs:42-71`); MEASURED 2026-11-30
+  (`ResourceToResourceDelegation`). Older versions refuse it (TideCloak 501).
 - **Forseti contract enforcement.** Contracts run on the ORKs. See [custom-contracts.md](custom-contracts.md).
 - **Policy/contract wire models in TypeScript.** That is the separate `asgard-tide` npm package.
 

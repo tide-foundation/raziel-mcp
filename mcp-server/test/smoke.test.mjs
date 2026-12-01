@@ -358,6 +358,22 @@ export async function run() {
        /Best scenario match: organisation-password-manager/.test(await route("encrypt user data and share it with chosen recipients")));
   c.ok("non-.NET token exchange does not hit an Asgard scenario",
        !/Best scenario match: aspnet/.test(await route("our Next.js backend should do token exchange to a downstream service")));
+  // AP-96: a Next.js app whose backend must decrypt was told only "browser E2EE, I-11", and built an AES key in .env.
+  const notesApp = "Next.js notes app where the backend encrypts and decrypts notes so an agent can read them";
+  for (const tool of ["tide_choose_scenario", "tide_choose_playbook"]) {
+    const t = (await callTool(client, tool, { situation: notesApp })).text;
+    c.ok(`${tool}: non-.NET backend decryption names Asgard locking and forbids an app-held key`,
+         /Asgard locking/.test(t) && /ASP\.NET Core only/.test(t) && /aspnet-locked-user-data/.test(t) && /Never\*\* fall back to a key the app holds/.test(t) && /AP-96/.test(t));
+  }
+  c.ok("backend-crypto note: not on a .NET request (the scenario covers it)",
+       !/Does the SERVER need to read the data/.test(await route("C# backend that encrypts medical notes before storing them in the database")));
+  r = await callTool(client, "tide_choose_playbook", { situation: "lock down my Next.js API routes" });
+  c.ok("backend-crypto note: not on a request without encryption", !/Does the SERVER need to read the data/.test(r.text));
+  for (const s of ["encrypt user data and share it with chosen recipients", "build an encrypted notes app", "password manager where only the user can decrypt"]) {
+    c.ok(`backend-crypto note: not on a browser-only request ("${s}")`, !/Does the SERVER need to read the data/.test(await route(s)));
+  }
+  c.ok("backend-crypto note: on server-side search over encrypted records",
+       /Does the SERVER need to read the data/.test(await route("server-side search over encrypted records in my Node app")));
   r = await callTool(client, "tide_choose_playbook", { situation: "add tide login to my asp.net core web api" });
   c.ok("plain .NET login -> protect-aspnet-core-asgard, no Next.js playbooks",
        /protect-aspnet-core-asgard/.test(r.text) && !/-nextjs/.test(r.text));

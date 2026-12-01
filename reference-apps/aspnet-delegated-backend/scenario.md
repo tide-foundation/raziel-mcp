@@ -47,11 +47,11 @@ Do NOT use when:
 6. **Another backend (optional, asgard `>= 12a4591`)** — `asgard.GetHttpClient("<other client id>")` on an
    action marked `[RequireExchangeApproval(level, "<other client id>")]` calls a second Asgard backend
    over mTLS. That backend uses `RequireTokenBinding(o => o.SupportBindings = Binding.mTLS)` and asks for
-   its own approval, which the first backend signs with its certificate key. The second backend
-   cannot itself exchange, lock or unlock. VERIFIED: Asgard's `TokenExchangeService.cs:52-59` needs an
-   inbound DPoP request, and TideCloak answers a certificate-bound subject token with 501
-   (`DPoPTokenExchangeProvider.java:314-346`). Not scaffolded (`tide_asgard_scaffold` emits one browser
-   backend); see the playbook, Step 11. The A → B call itself is not measured by the pack.
+   its own approval, which the first backend signs with its certificate key. From asgard `a77fd5a`
+   and idp-extensions `ab7f552` the second backend can itself exchange, lock and unlock (`Bearer` +
+   `cnf.x5t#S256`, `TokenExchangeService.cs:42-71`); older versions refuse it with 501. Not scaffolded (`tide_asgard_scaffold` emits one browser
+   backend); see the playbook, Step 11. MEASURED 2026-11-30 at asgard `a77fd5a`: the vendor's
+   `ResourceToResourceDelegation` chain (A → B → unlock) passes; see the playbook, Step 11.
 
 ## What must exist before first use
 

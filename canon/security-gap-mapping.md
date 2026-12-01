@@ -170,7 +170,7 @@ grep -rn "ENCRYPTION_KEY\|createCipheriv\|createDecipheriv\|AES\|kms.decrypt" -i
 
 **Remediation path**: `configure-e2ee-roles-and-policies`; `setup-forseti-e2ee` if multiple users must decrypt the same ciphertext.
 
-**Honesty note**: E2EE requires online Fabric access — no offline decryption (I-11). Server-side batch processing of plaintext (search, analytics) stops working by design; flag this as a product decision, not a footnote. Data already exfiltrated before migration stays exposed.
+**Honesty note**: E2EE requires online Fabric access — no offline decryption (I-11). Server-side batch processing of plaintext (search, analytics) stops working by design; flag this as a product decision, not a footnote. If the server must read the data, the Tide option is Asgard `Lock`/`Unlock` on an ASP.NET Core backend: policy-gated by the ORKs, key never whole, but the backend sees plaintext (not E2EE; I-11, AP-96). Data already exfiltrated before migration stays exposed.
 
 ---
 

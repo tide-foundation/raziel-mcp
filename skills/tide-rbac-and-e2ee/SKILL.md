@@ -121,7 +121,8 @@ Self-encryption is user-bound. Only the encrypting user can decrypt their own da
 
 **Key facts not in the playbook**:
 - Tags are fully application-defined, case-sensitive, max ~237 chars. See `canon/feature-mapping.md`.
-- The server stores ciphertext only. It cannot decrypt — decryption requires live Fabric threshold participation in the user's browser.
+- With browser E2EE the server stores ciphertext only. It cannot decrypt — decryption requires live Fabric threshold participation in the user's browser.
+- If the server must read the data, browser E2EE is the wrong tool. Tide's backend option is Asgard `Lock`/`Unlock` (ASP.NET Core only; the backend sees plaintext; not E2EE). See I-11 and `protect-aspnet-core-asgard` Step 8/8b. Ask the user which they need before building.
 - Use `TEXT` or `BYTEA` DB columns. `VARCHAR(512)` covers plaintexts up to ~150 bytes after base64 overhead.
 
 ---
@@ -131,7 +132,7 @@ Self-encryption is user-bound. Only the encrypting user can decrypt their own da
 - **Do not mix `_tide_*` roles with app roles.** `_tide_ssn.selfencrypt` is for E2EE voucher gating, not for granting admin access.
 - **Self-encryption is NOT shared encryption.** Only the encrypting user can decrypt. For shared data, use Forseti-governed VVK encryption (playbook `setup-forseti-e2ee`).
 - **Do not rename roles to enable sharing.** Changing `selfencrypt` → `encrypt` in role names does not switch encryption models. The SDK call path determines self vs shared. See AP-26 in `canon/anti-patterns.md`.
-- **E2EE requires online Fabric access.** No offline decryption. No server-side decryption. Do not cache session keys. (I-11, AP-04)
+- **E2EE requires online Fabric access.** No offline decryption. Browser-E2EE data is never decrypted on a server. Do not cache session keys. (I-11, AP-04)
 - **Do not invent E2EE patterns** not covered by `canon/feature-mapping.md` or the `add-rbac-nextjs` playbook.
 - **Token refresh delay**: After IGA role assignment, roles appear in JWT/doken after next token refresh (up to 120s).
 
@@ -218,5 +219,6 @@ Next: Reviewer / QA Engineer | STOP
 - **Do not use self-encryption for data that multiple users need to access.** Use policy-governed VVK encryption with a Forseti contract instead. (AP-24 in canon/anti-patterns.md)
 - **Do not assume E2EE is available without IGA.** The `jwk` field (required for E2EE) is only in the adapter JSON when IGA is enabled.
 - **Do not store decrypted data server-side.** The whole point of Tide E2EE is that plaintext exists only in the user's browser.
+- **Do not build your own server key because "Tide can't decrypt on the backend".** An AES key in `.env` is a whole key on one server (I-01). Use Asgard locking or browser E2EE. (AP-96)
 - **Do not rename `selfencrypt`/`selfdecrypt` to `encrypt`/`decrypt` to "fix" encryption failures or enable sharing.** The role suffix is a naming convention. The SDK call path determines the encryption model. See AP-26.
 - **Do not treat policy commit failure as a role issue.** Missing admin policy on commit is a bootstrap/policy-flow failure. See T-14.

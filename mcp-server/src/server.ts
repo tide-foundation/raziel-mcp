@@ -618,7 +618,7 @@ const REFERENCE_APP_DIRS = listDirectories("reference-apps").filter((d) => !d.st
 
 // Single source of truth for the version inside this file. Kept in sync with
 // mcp-server/package.json / plugin.json / marketplace.json by a content gate.
-const VERSION = "1.9.35";
+const VERSION = "1.9.36";
 
 // Prepended to every bootstrap-shaped tool response. It sits ABOVE the document, because inside the
 // document it gets read as background and skipped: five successive builds ended with the agent
@@ -815,6 +815,35 @@ export function createServer(opts: ServerOptions = {}): McpServer {
 
   const isExistingApp = (situation: string) =>
     /existing|retrofit|migrat|already (has|uses)|keycloak|oidc|auth0|okta|cognito|tidif/i.test(situation);
+
+  // A non-.NET request that needs the SERVER to encrypt or decrypt. Without this the router sends it to
+  // browser E2EE and I-11, the agent concludes "Tide can't decrypt on a backend", and writes its own
+  // AES key in .env. OBSERVED 2026-11-30 (AP-96). A .NET request already reaches aspnet-locked-user-data.
+  const DOTNET_TERMS = [".net", "asp.net", "aspnet", "c#", "csharp", "dotnet", "asgard", "kestrel", "blazor"];
+  const CRYPTO_TERMS = ["encrypt", "encrypted", "encryption", "decrypt", "decrypted", "decryption", "cipher", "ciphertext"];
+  const BACKEND_TERMS = [
+    "backend", "back end", "back-end", "server", "server-side", "server side", "api", "route handler", "agent",
+    "worker", "job", "cron", "search", "analytics", "on the server", "service",
+  ];
+  const needsBackendCrypto = (situation: string): boolean => {
+    const l = situation.toLowerCase();
+    return CRYPTO_TERMS.some((t) => hasTerm(l, t)) && BACKEND_TERMS.some((t) => hasTerm(l, t)) && !DOTNET_TERMS.some((t) => hasTerm(l, t));
+  };
+  const BACKEND_CRYPTO_NOTE = [
+    "> **Does the SERVER need to read the data? Ask the user before building.** Two Tide features, and",
+    "> they are different designs (I-11):",
+    "> - **Browser E2EE** (`doEncrypt`/`doDecrypt`, `setup-forseti-e2ee`): the server never sees plaintext.",
+    ">   Server-side search, reports and a backend agent cannot read it, by design.",
+    "> - **Asgard locking** (backend `Lock()`/`Unlock()`): the ORKs gate each call by policy and caller, the",
+    ">   key never exists whole, the backend sees plaintext (not E2EE). **ASP.NET Core only** — there is no",
+    ">   Node/Next.js equivalent. A Next.js app adds an ASP.NET Core service for it and calls that:",
+    ">   `tide_asgard_scaffold`, scenario `aspnet-locked-user-data`, playbook `protect-aspnet-core-asgard`",
+    ">   Step 8/8b. Needs IGA **on**, a logged-in caller, NuGet `Tide.Asgard.AspNetCore.Authentication`",
+    ">   0.1.1 (the lock API is not in `Tide.Asgard.Core`). MEASURED 2026-11-30.",
+    "> **Never** fall back to a key the app holds (AES key in `.env`, a KMS key the app can use alone). That",
+    "> is a whole key on one server (I-01, AP-96). If neither feature fits, say Tide does not cover it.",
+    "",
+  ].join("\n");
 
   const server = new McpServer(
     {
@@ -1206,8 +1235,9 @@ export function createServer(opts: ServerOptions = {}): McpServer {
         .filter((m) => m.score > 0)
         .sort((a, b) => b.score - a.score);
 
+      const cryptoNote = needsBackendCrypto(situation) ? `\n\n${BACKEND_CRYPTO_NOTE}` : "";
       if (matches.length === 0) {
-        return textResponse(`No scenario match for "${situation}". Available scenarios:\n${REFERENCE_APP_DIRS.map((s) => `- ${s}`).join("\n")}`);
+        return textResponse(`No scenario match for "${situation}". Available scenarios:\n${REFERENCE_APP_DIRS.map((s) => `- ${s}`).join("\n")}${cryptoNote}`);
       }
 
       const best = matches[0];
@@ -1224,7 +1254,7 @@ export function createServer(opts: ServerOptions = {}): McpServer {
           `Multiple scenarios match "${situation}" (I-17 — resolve before proceeding):`,
           "", ...lines, "",
           `Resolve the ambiguity before selecting a playbook path.`,
-        ].join("\n"));
+        ].join("\n") + cryptoNote);
       }
 
       const defaultPlaybooks = best.defaultPlaybooks;
@@ -1237,7 +1267,7 @@ export function createServer(opts: ServerOptions = {}): McpServer {
           ? `Default playbooks:\n${playbookLines(defaultPlaybooks).join("\n")}`
           : `Default playbooks: not declared in manifest.yaml`,
         `Call tide_scenario_bootstrap, tide_scenario_roles and tide_scenario_manifest for '${best.scenario}' before writing code.`,
-        frameworkNote(situation) + (isExistingApp(situation) ? TIDIFY_NOTE : "") + WORK_ORDER,
+        frameworkNote(situation) + (isExistingApp(situation) ? TIDIFY_NOTE : "") + (needsBackendCrypto(situation) ? BACKEND_CRYPTO_NOTE : "") + WORK_ORDER,
       ].join("\n\n"));
     }
   );
@@ -1297,7 +1327,7 @@ export function createServer(opts: ServerOptions = {}): McpServer {
         return textResponse(`Recommended playbook(s):\n\n${text}\n\n${tail}`);
       }
 
-      const notes = frameworkNote(situation) + (isExistingApp(situation) ? TIDIFY_NOTE : "");
+      const notes = frameworkNote(situation) + (isExistingApp(situation) ? TIDIFY_NOTE : "") + (needsBackendCrypto(situation) ? BACKEND_CRYPTO_NOTE : "");
 
       if (scenarioMatches.length > 0) {
         const best = scenarioMatches[0];
@@ -1311,7 +1341,7 @@ export function createServer(opts: ServerOptions = {}): McpServer {
           return textResponse([
             `Multiple scenarios match (I-17 — resolve before proceeding):`,
             ...lines, ``, `Resolve the ambiguity before selecting a playbook path.`,
-          ].join("\n"));
+          ].join("\n") + (needsBackendCrypto(situation) ? `\n\n${BACKEND_CRYPTO_NOTE}` : ""));
         }
 
         const defaultPlaybooks = best.defaultPlaybooks;

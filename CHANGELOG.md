@@ -2,6 +2,31 @@
 
 All notable changes to `@tideorg/mcp` (the Tide Agent Pack) are documented here.
 
+## 1.9.36 — Backend encryption and decryption: Asgard locking is supported
+
+An agent building a Next.js notes app read I-11 ("no server-side decryption") and an old
+`Tide.Asgard.Core` 0.1.0, concluded that Tide cannot decrypt on a backend, and wrote its own AES key
+in `.env`. Both premises were wrong. OBSERVED 2026-11-30.
+
+- **I-11 is scoped to browser E2EE.** It now names Asgard `Lock()`/`Unlock()` as Tide's backend option
+  (ASP.NET Core only, server-trusted, not E2EE) and has a table for choosing. `AGENTS.md`,
+  `tide-rbac-and-e2ee`, `security-gap-mapping`, `tidify-compatibility` follow.
+- **AP-96: an app-held key because "Tide can't decrypt on the backend".** CRITICAL. With the grep
+  that finds it.
+- **The router says so.** `tide_choose_scenario` and `tide_choose_playbook` add a note when a
+  non-.NET request needs the server to encrypt or decrypt: ask the user which property they need,
+  Asgard locking via an ASP.NET Core service, never an app-held key. Not on .NET requests, browser-only
+  requests or "lock down my API". 8 new gate checks.
+- **Measured on 2026-11-30** (local 5-ORK stack, NuGet 0.1.1 and source `a77fd5a`): the
+  `UseTide_over_DPoP` login, lock, unlock and browser → backend → backend → unlock all pass. The
+  "not yet measured" notes in the playbook, framework matrix, scenario and GAP-068 are replaced. New:
+  a refused lock/unlock is a 500 (return 403 yourself), the policy needs a `tide-realm-admin`
+  signature under multiAdmin, and the source build at `a77fd5a` fails (prefer NuGet 0.1.1).
+- **Stale "the second backend cannot lock or unlock (501)" removed** from the playbook, framework
+  matrix, troubleshooting and the delegated-backend scenario. True only before asgard `a77fd5a` /
+  idp-extensions `ab7f552`.
+- `LEARNINGS-nopcommerce-001` L-10 ("no C# SDK for encryption") marked superseded.
+
 ## 1.9.35 — Asgard (.NET): resync to `main` @ `a77fd5a`, `tide_asgard_scaffold`, token binding and delegation
 
 ### Asgard resynced to `main` @ `a77fd5a` (2026-11-30)
