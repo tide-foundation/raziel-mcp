@@ -105,55 +105,49 @@ curl http://localhost:5173/auth/redirect
 
 **Required file**: `app/auth/redirect/page.tsx` (or `src/app/auth/redirect/page.tsx` if the project uses `src/`)
 
-This page processes the OIDC callback using the SDK's `useAuthCallback` hook, then redirects the user:
-- On success: to the `returnUrl` (where the user was before login) or home (`/`)
-- On error or missing PKCE verifier (e.g. page refresh): back to home
-- On direct navigation (no callback params): back to home
+This page waits for the provider to finish processing the OIDC callback, then leaves:
+- Logged in: to the app's home page
+- Not logged in (a logout lands here too, or the code exchange failed): to `/`
+
+On `@tidecloak` 0.14.46 the provider processes `?code=` itself while it initialises. `useAuthCallback`
+was removed in 0.14.46: importing it fails the build (`no exported member 'useAuthCallback'`). Up to
+0.14.41 this page called `useAuthCallback`. VERIFIED 2026-12-07 (published 0.14.46 exports; the pack's
+templates build against it).
 
 ```tsx
 // app/auth/redirect/page.tsx
 "use client";
 
-import { useAuthCallback } from "@tidecloak/nextjs";
-import { useEffect, useState } from "react";
-
-// Separated so useAuthCallback only runs after hydration (avoids SSR window error).
-function RedirectHandler() {
-  const { isProcessing, isSuccess, error } = useAuthCallback({
-    onSuccess: (returnUrl) => {
-      window.location.assign(returnUrl || "/");
-    },
-    onError: () => {
-      window.location.assign("/");
-    },
-    onMissingVerifierRedirectTo: "/",
-  });
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (!params.has("code") && !params.has("error")) {
-      window.location.assign("/");
-    }
-  }, []);
-
-  if (error) {
-    return <p>Authentication failed: {error.message}</p>;
-  }
-
-  if (isProcessing || !isSuccess) {
-    return <p>Completing login...</p>;
-  }
-
-  return <p>Redirecting...</p>;
-}
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { useTideCloak } from "@tidecloak/nextjs";
 
 export default function AuthRedirectPage() {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-  if (!mounted) return <p>Loading...</p>;
-  return <RedirectHandler />;
+  const { authenticated, isInitializing, initError } = useTideCloak();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (!isInitializing) router.replace(authenticated ? "/dashboard" : "/");
+  }, [authenticated, isInitializing, router]);
+
+  if (initError) return <p>Authentication failed: {initError.message}</p>;
+  return <p>Completing login...</p>;
 }
 ```
+
+**Send login and logout here explicitly.** On 0.14.46, `login()`/`logout()` return to the **current
+page** by default (0.14.41 defaulted to `<origin>/auth/redirect`). A realm that allows only
+`/auth/redirect` then rejects the login with `Invalid parameter: redirect_uri`. Pass the URI:
+
+```tsx
+const { IAMService } = useTideCloak();
+const redirectUri = `${window.location.origin}/auth/redirect`;
+IAMService.doLogin({ redirectUri });
+IAMService.doLogout({ redirectUri });
+```
+
+Do not widen the realm to `<origin>/*` instead (AP-94). The pack's templates wrap this in
+`src/lib/useTideAuth.ts`.
 
 **Do not** use a bare placeholder page (e.g., `return <p>Completing login...</p>` with no callback handling). The page must actively process the OIDC callback and redirect the user.
 

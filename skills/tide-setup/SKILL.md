@@ -74,7 +74,7 @@ ls app/api/config/route.ts src/app/api/config/route.ts 2>/dev/null && echo "Conf
 grep -r 'configUrl' app/providers.tsx src/app/providers.tsx 2>/dev/null || echo "WARNING: configUrl not set on provider — SDK will try /adapter.json"
 
 # CHECK-4: Is DPoP configured?
-grep -r 'useDPoP\|enableDpop' app/providers.tsx app/layout.tsx pages/_app.tsx src/main.tsx 2>/dev/null
+grep -r 'dpopConfig\|useDPoP\|enableDpop' app/providers.tsx app/layout.tsx pages/_app.tsx src/main.tsx 2>/dev/null
 
 # CHECK-5: Does silent-check-sso.html exist?
 test -f public/silent-check-sso.html && echo "Found" || echo "Missing"
@@ -189,7 +189,7 @@ After setup is complete, verify:
 
 - [ ] TideCloak running and reachable
 - [ ] `@tidecloak/nextjs` (or equivalent) in `package.json`
-- [ ] `TideCloakProvider` (Next.js) or `TideCloakContextProvider` (React) wraps the app with `useDPoP` in config object
+- [ ] `TideCloakProvider` (Next.js) or `TideCloakContextProvider` (React) wraps the app with `dpopConfig` in config object
 - [ ] `data/tidecloak.json` exists with `jwk`, `vendorId`, `homeOrkUrl` fields
 - [ ] `public/silent-check-sso.html` exists
 - [ ] Post-auth redirect handler exists at configured `redirectUri` path (I-16)

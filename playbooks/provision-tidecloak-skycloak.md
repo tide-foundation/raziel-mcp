@@ -144,13 +144,20 @@ Skycloak validates the version by **exact match against its own allowlist** and 
 `internal/clusters/service.go`). A tag can be the newest thing Tide published and still be
 un-provisionable because Skycloak has not added it. **Docker Hub is not the version list.**
 
-Ask Skycloak instead. The endpoint requires the API key:
+Ask Skycloak instead. The endpoint is on the public API and requires the API key:
 
 ```bash
-# either shape, depending on deployment:
-curl -s "$API/clusters/supported-versions?type=tidecloak" "${H[@]}"   # → ["0.14.20", ...]
-curl -s "$API/clusters/versions" "${H[@]}"                            # → {"keycloak":[...],"tidecloak":[...]}
+curl -s "$API/cluster-types/tidecloak/versions" "${H[@]}"
 ```
+
+VERIFIED by Skycloak's statement (2026-12-07); not yet MEASURED by the pack, so the response shape
+is not confirmed. **Not** `/clusters/versions` or `/clusters/supported-versions`: those are dashboard
+endpoints (`app.skycloak.io/api/clusters/...`). On `api.skycloak.io`, `/clusters/<x>` takes a cluster
+ID, so both return `400 Invalid parameter: cluster_id` ("unmarshaling 'versions' text as
+*uuid.UUID"). Earlier pack revisions named them; they never worked on the public API.
+
+**If discovery fails, stop and tell the user.** Do not guess a version, do not use the floor as a
+version, and do not walk a list downward. The script exits 1 in that case.
 
 ```bash
 VERSION="$(templates/shared/skycloak-latest-version.sh)"          # newest provisionable ≥ floor
@@ -223,9 +230,9 @@ jq -r '.type'    cluster-create.json   # must be "tidecloak" — see Trap 1
 jq -r '.type' cluster-create.json    # MUST be "tidecloak"
 ```
 
-**Trap 2 — the version namespace follows the type.** TideCloak clusters take TideCloak versions (`0.14.x`); Keycloak clusters take Keycloak versions (`26.x`). Crossing them → `400 invalid cluster version`, the same error you get for a version Skycloak does not carry. Ask `GET /clusters/supported-versions?type=tidecloak` for the TideCloak list — `templates/shared/skycloak-latest-version.sh` does exactly that.
+**Trap 2 — the version namespace follows the type.** TideCloak clusters take TideCloak versions (`0.14.x`); Keycloak clusters take Keycloak versions (`26.x`). Crossing them → `400 invalid cluster version`, the same error you get for a version Skycloak does not carry. Ask `GET /cluster-types/tidecloak/versions` for the TideCloak list — `templates/shared/skycloak-latest-version.sh` does exactly that.
 
-**Use the LATEST available version. `0.14.17` is the verified FLOOR, not the target.**
+**Use the LATEST available version. `0.14.46` is the measured FLOOR, not the target.**
 
 `templates/shared/skycloak-latest-version.sh` asks Skycloak which versions it will provision, keeps
 strict semver only, sorts **numerically**, and drops anything below the floor.
@@ -234,10 +241,18 @@ strict semver only, sorts **numerically**, and drops anything below the floor.
 |---|---|---|---|
 | `0.13.13` | yes | **500 — unusable** | untestable |
 | `0.14.11` | yes | works | **500 KEYGEN_FAILED** |
-| `0.14.17` | yes | works | **works** ← floor |
-| newest (`0.14.20` at time of writing) | — | — | **use this** |
+| `0.14.17` | **no — `400 invalid cluster version`** (2026-11-30) | — | — |
+| `0.14.20` | yes | works | **`KEYGEN_FAILED`** (2026-11-30) |
+| `0.14.41` | yes | works | **`KEYGEN_FAILED`** (2026-11-30) |
+| `0.14.46` | yes | works | **works** ← floor (2026-11-30) |
+| newest above the floor | — | — | **use this**, then confirm licensing on a fresh realm |
 
 A broken automation client also breaks Skycloak's own `/clusters/{id}/realms` API, which proxies through it.
+
+**Accepted is not licensable.** `POST /clusters` accepting a version says nothing about licensing.
+On 0.14.20 and 0.14.41 `setUpTideRealm` fails on a fresh realm with `TIDE-IDPEXT-VENDOR-KEYGEN_FAILED`,
+and the cluster log shows `Midgard.FinalizeWallet: --FAILED--:signature failed`. That is a licensing
+failure, not a key one. Confirm the chosen version by licensing a fresh realm before building on it.
 
 **Three traps the script exists to avoid:**
 
@@ -359,7 +374,7 @@ All three must be `true`. If not, licensing did not complete — do not hand-bui
 
 **Match the SDK version to the cluster version.** `@tidecloak/*` npm versions track TideCloak releases: a `0.14.17` cluster wants `@tidecloak/nextjs@0.14.17`. VERIFIED.
 
-**DPoP is lockstep (I-12).** The shared realm template sets `"dpop.bound.access.tokens": "true"`, so the client MUST enable it or the token endpoint returns `400 "DPoP proof is missing"`. All four pieces are required — provider `useDPoP`, `public/tide_dpop_auth.html`, the `/tide_dpop` rewrite, and its CSP. See `add-auth-nextjs-fresh` Step 4. `tide_dpop_auth.html` must match the SDK version and comes only from the pack template or the Tide team.
+**DPoP is lockstep (I-12).** The shared realm template sets `"dpop.bound.access.tokens": "true"`, so the client MUST enable it or the token endpoint returns `400 "DPoP proof is missing"`. All four pieces are required — provider `dpopConfig`, `public/tide_dpop_auth.html`, the `/tide_dpop` rewrite, and its CSP. See `add-auth-nextjs-fresh` Step 4. `tide_dpop_auth.html` must match the SDK version and comes only from the pack template or the Tide team.
 
 ---
 

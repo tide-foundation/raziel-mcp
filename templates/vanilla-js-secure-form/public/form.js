@@ -12,19 +12,21 @@ form.addEventListener("submit", async (e) => {
   e.preventDefault();
 
   const iam = window.__tideIAM;
-  if (!iam || !iam.isAuthenticated()) {
+  if (!iam || !iam.isLoggedIn()) {
     result.textContent = "Not authenticated. Please login first.";
     return;
   }
 
-  const token = await iam.getToken();
+  const token = iam.getToken();  // 0.14.46: synchronous
   const name = document.getElementById("name-input").value;
   const email = document.getElementById("email-input").value;
 
   try {
     // Replace with your actual backend API URL.
     // The backend MUST verify this JWT server-side.
-    const res = await fetch("http://localhost:4000/api/submit", {
+    // iam.fetch (0.14.46; was secureFetch) sees `Bearer <token>` and upgrades it to a DPoP proof.
+    // Plain fetch would send a DPoP-bound token without a proof, and the backend must reject it.
+    const res = await iam.fetch("http://localhost:4000/api/submit", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

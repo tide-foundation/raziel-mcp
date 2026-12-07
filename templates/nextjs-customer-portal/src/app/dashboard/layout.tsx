@@ -1,6 +1,7 @@
 "use client";
 
 import { useTideCloak } from "@tidecloak/nextjs";
+import { useTideAuth } from "@/lib/useTideAuth";
 import { useEffect } from "react";
 
 // Playbook: protect-routes-nextjs
@@ -11,7 +12,8 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { authenticated, isInitializing, login } = useTideCloak();
+  const { authenticated, isInitializing } = useTideCloak();
+  const { login } = useTideAuth();
 
   useEffect(() => {
     if (!isInitializing && !authenticated) {

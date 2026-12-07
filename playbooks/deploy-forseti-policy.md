@@ -357,7 +357,7 @@ if (request.id() !== policy.modelIds[0]) throw new Error('model id / request ide
 ## Step 9: Submit to the ORK network and approve in the enclave
 
 ```typescript
-const tc = (IAMService as any)._tc;      // the React provider DOES initialize _tc (AP-58)
+const tc = IAMService.tide;   // 0.14.46. Up to 0.14.41: (IAMService as any)._tc, which the React provider initialised (AP-58)
 
 // Attach the admin policy — without this the ORK rejects
 const request = new BaseTideRequest('Policy', '1', 'Policy:1', draft);

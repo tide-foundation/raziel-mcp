@@ -13,7 +13,7 @@ Prerequisites:
 ## 0. Preflight — gate must be green
 
 ```bash
-cd mcp-server && npm test && cd ..     # expect: 700/700 passed (1.9.36)
+cd mcp-server && npm test && cd ..     # expect: 700/700 passed (1.9.37)
 claude plugin validate .               # expect: Validation passed
 ```
 
@@ -94,7 +94,7 @@ update the app to `tideorg/mcp:1.9.0` explicitly.
 cd mcp-server && npm run test:remote          # default: https://mcp.tide.org/mcp
 ```
 
-Expected: **24 tools, 24/24 annotated, prompts: 5** (1.9.36), the released version, and `ok: yes` for
+Expected: **24 tools, 24/24 annotated, prompts: 5** (1.9.37), the released version, and `ok: yes` for
 `tide_gaps`, `tide_dpop_asset`, `tide_branding`, `tide_onboarding` and `tide_choose_playbook`,
 instructions that fit, and both `/pack` routes. The asset tools and `/pack` routes read `templates/`
 from the image: an `ok: NO` there means the image was built without it. The check exits non-zero on

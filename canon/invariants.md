@@ -548,19 +548,19 @@ No application-level max payload size **VERIFIED** (vendor confirmation, GAP-013
 >
 > Confirm it is actually set, on both halves:
 > ```bash
-> grep -rn "useDPoP" src/                                         # must be present, mode: 'strict'
-> grep -n "useDPoP" node_modules/@tidecloak/js/dist/cjs/lib/tidecloak.js
+> grep -rn "dpopConfig" src/                                         # must be present, mode: 'strict'
+> grep -rln "dpopConfig" node_modules/@tidecloak/js/dist   # present on 0.14.46+; on 0.14.41 and earlier grep useDPoP
 > grep -rn "dpop.bound.access.tokens" .                           # server/realm side
 > ```
-> **VERIFIED** against @tidecloak/js 0.13.27 (2026-07-22), and **re-confirmed unchanged on the 0.14.x line**: verified against an installed 0.14.9 (`dist/{esm,cjs}/lib/tidecloak.js` assigns `this.useDPoP` only inside `if (initOptions.useDPoP)`; no `mode: 'strict'` default), and confirmed for the pinned **0.14.11** (Tide, 2026-07-30). DPoP is still opt-in through 0.14.11, and omitting `useDPoP` still yields plain bearer tokens with no error. Whatever a given SDK version defaults to, the recommendation is unchanged: DPoP on, always.
+> **VERIFIED** against @tidecloak/js 0.13.27 (2026-07-22), and **re-confirmed unchanged on the 0.14.x line**: verified against an installed 0.14.9 (`dist/{esm,cjs}/lib/tidecloak.js` assigns `this.useDPoP` only inside `if (initOptions.useDPoP)`; no `mode: 'strict'` default), and confirmed for the pinned **0.14.11** (Tide, 2026-07-30). DPoP is still opt-in through 0.14.11, and omitting `useDPoP` still yields plain bearer tokens with no error. **0.14.46 renamed the key to `dpopConfig`** and kept it opt-in: `if (initOptions.dpopConfig)`, no default; `useDPoP` is now ignored without an error (VERIFIED 2026-12-07, published tarball; AP-97). Whatever a given SDK version defaults to, the recommendation is unchanged: DPoP on, always.
 
 **Server/client must agree (lockstep)**:
 - **Server-side** (realm template): `"dpop.bound.access.tokens": "true"` on the OIDC client, and the realm must advertise `dpop_signing_alg_values_supported`. **The pack's shared realm template sets this, so DPoP is ON server-side by default for every template-bootstrapped realm.**
-- **Client-side** (provider config): there is **no SDK default** — you must set `useDPoP: { mode: 'strict', alg: 'ES256' }` explicitly (see the box above; still true through 0.14.17). It goes **inside** the config object, NOT as a JSX prop on the provider. VERIFIED (session-002).
+- **Client-side** (provider config): there is **no SDK default** — you must set `dpopConfig: { mode: 'strict', alg: 'ES256' }` explicitly (`useDPoP` in 0.14.41 and earlier; see the box above; still opt-in on 0.14.46). It goes **inside** the config object, NOT as a JSX prop on the provider. VERIFIED (session-002).
 
 **The asymmetry is the trap.** Server-side is on by default, client-side is off by default. An app that "just doesn't configure DPoP" is therefore not running without DPoP — it is running **broken**, failing the code-for-token exchange with `400 "DPoP proof is missing"`. VERIFIED 2026-08-06 against a hosted `0.14.17` realm.
 
-**Server-side is an assertion, not a proof check.** With `secureFetch` (the normal path) the proofs are **Tide-specific, not RFC 9449 compact JWS** — calling `jwtVerify()` on the `dpop` header throws `Invalid Compact JWS`. The correct server-side enforcement is to assert the access token carries **`cnf.jkt`**, which proves TideCloak bound it at issuance:
+**Server-side is an assertion, not a proof check.** With the SDK's `fetch` (the normal path) the proofs are **Tide-specific, not RFC 9449 compact JWS** — calling `jwtVerify()` on the `dpop` header throws `Invalid Compact JWS`. The correct server-side enforcement is to assert the access token carries **`cnf.jkt`**, which proves TideCloak bound it at issuance:
 
 ```typescript
 if (!(jwt as { cnf?: { jkt?: string } }).cnf?.jkt) {
@@ -568,14 +568,14 @@ if (!(jwt as { cnf?: { jkt?: string } }).cnf?.jkt) {
 }
 ```
 
-Omitting this is the silent failure mode: the app enables `useDPoP`, believes it is protected, and still accepts unbound bearer tokens (SG-03). Re-verify the proof itself **only** if you hand-roll RFC 9449 proofs instead of using `secureFetch`. VERIFIED (LEARNINGS-batch-005 L-06; check activated in the pack's `withAuth` 2026-08-07, where it had shipped commented out).
+Omitting this is the silent failure mode: the app enables `dpopConfig`, believes it is protected, and still accepts unbound bearer tokens (SG-03). Re-verify the proof itself **only** if you hand-roll RFC 9449 proofs instead of using the SDK's `fetch` (`secureFetch` before 0.14.46). VERIFIED (LEARNINGS-batch-005 L-06; check activated in the pack's `withAuth` 2026-08-07, where it had shipped commented out).
 
-**Client-side is four pieces, not one.** `useDPoP` alone is insufficient. You also need:
+**Client-side is four pieces, not one.** `dpopConfig` alone is insufficient. You also need:
 
 1. `public/tide_dpop_auth.html` — copied byte-exact (`tide_dpop_asset`); shipped in `@tidecloak/js` only from 0.14.34; a stale copy breaks the popup fallback (AP-62)
 2. the **wildcard** rewrite `/tide_dpop/:path*` → `/tide_dpop_auth.html`, as a **static rewrite, not a route handler**. The relay parses `iss`/`aud` out of its own URL path, so the enclave requests `/tide_dpop/iss/<hex>/aud/<hex>/tide_dpop_auth.html` and an exact-path rewrite 404s
 3. that path's CSP (`default-src 'self'; script-src 'unsafe-inline'`) **plus `Allow-CSP-From: *`** — this is CSP Embedded Enforcement; omitting the opt-in header is exactly what refuses the frame
-4. `secureFetch` for API calls; a plain `fetch` with a Bearer header carries no proof
+4. the SDK's `fetch` for API calls; a plain `fetch` with a Bearer header carries no proof
 
 Order the `/tide_dpop` rule **after** the generic rule — for a given header key the later matching rule wins, and path specificity does not decide it. **Verify by reading the served header, not by reasoning about rule order** (`curl -D -`); exactly one `Content-Security-Policy` header is sent per response. VERIFIED on Next.js 15.3.3 and 16.3.0 against a live server, 2026-08-10.
 
@@ -583,8 +583,8 @@ Order the `/tide_dpop` rule **after** the generic rule — for a given header ke
 
 Complete copyable config, the curl verification, and how to read the CSP error: `canon/framework-matrix.md` → **Browser Prerequisites**. Symptom-led diagnosis: `canon/troubleshooting.md` → Error-Text Lookup.
 
-**Disabling DPoP is a governed change, not a code edit.** Removing `useDPoP` client-side leaves the server still demanding proofs, so login stays broken. Turning it off also requires flipping the client attribute to `false` — a change request on an IGA realm, needing human enclave approval once the realm is multiAdmin. Since DPoP-off is not a supported configuration anyway, the correct move is always to finish wiring the client, never to disable the server.
-  - Server off, client left at default strict → init fails ("server does not advertise DPoP support"). Set `useDPoP: false` or enable DPoP on the realm.
+**Disabling DPoP is a governed change, not a code edit.** Removing `dpopConfig` client-side leaves the server still demanding proofs, so login stays broken. Turning it off also requires flipping the client attribute to `false` — a change request on an IGA realm, needing human enclave approval once the realm is multiAdmin. Since DPoP-off is not a supported configuration anyway, the correct move is always to finish wiring the client, never to disable the server.
+  - Server off, client left at default strict → init fails ("server does not advertise DPoP support"). Set `dpopConfig: false` or enable DPoP on the realm.
   - Server on, client set to `false` → proofs not generated; token endpoint returns 400 "DPoP proof is missing".
 
 **`tide_dpop_auth.html` required** (when DPoP is enabled):
@@ -625,7 +625,7 @@ scripts/check-dpop-asset.sh .        # hashes every copy under a tree, flags sta
 - All four pack templates ship the known-good copy (corrected 2026-08-07 — they had shipped the
   stale 7183-byte version, which made the pack itself the distribution vector for AP-62).
 - A **missing** page is worse than a stale one when DPoP is enabled (it is on by default): the popup
-  404s. Every template that sets `useDPoP` needs the asset **and** the `/tide_dpop/:path*` route.
+  404s. Every template that sets `dpopConfig` needs the asset **and** the `/tide_dpop/:path*` route.
 - **Non-Next.js apps need the same two pieces.** Vite/static-served SPAs must rewrite
   `/tide_dpop/:path*` → `/tide_dpop_auth.html` and serve that path with
   `script-src 'unsafe-inline'` + `Allow-CSP-From: *`. The pack's Vite and vanilla templates carry the
@@ -647,9 +647,9 @@ scripts/check-dpop-asset.sh .        # hashes every copy under a tree, flags sta
 
 VERIFIED (LEARNINGS-music-license-001 L-03/L-04/L-08; asgard-sdk copies found 2026-08-07). AP-62, GAP-068.
 
-**`secureFetch` requirements** (when DPoP is enabled):
-- Use `IAMService.secureFetch` with `await IAMService.getToken()` for the managed token. **`getToken()` is async** — must be awaited. `secureFetch` attaches DPoP proofs when it sees `Authorization: Bearer <managed-token>`. VERIFIED (LEARNINGS-batch-005 L-07).
-- URLs must be **absolute** — relative paths throw. VERIFIED (session-002).
+**The SDK's `fetch` requirements** (when DPoP is enabled; `secureFetch` before 0.14.46):
+- Use the hook's `fetch`, or `IAMService.fetch` with `IAMService.getToken()` for the managed token. It attaches DPoP proofs only when it sees `Authorization: Bearer <managed-token>`. VERIFIED (LEARNINGS-batch-005 L-07; unchanged in 0.14.46). Up to 0.14.41 `IAMService.getToken()` was async and had to be awaited; on 0.14.46 it is synchronous (`await` is harmless).
+- Up to 0.14.41, URLs must be **absolute** — relative paths throw. VERIFIED (session-002). 0.14.46 resolves relative URLs against `document.baseURI`.
 - **Recommended**: Use an `appFetch` wrapper. See `canon/anti-patterns.md`.
 
 **What this means** **VERIFIED** (vendor confirmation, GAP-032 resolved):
@@ -672,7 +672,7 @@ VERIFIED (LEARNINGS-music-license-001 L-03/L-04/L-08; asgard-sdk copies found 20
 **Verification**:
 ```bash
 # Check DPoP is configured client-side
-grep -r "useDPoP.*strict" src/ client/
+grep -r "dpopConfig.*strict" src/ client/
 # Should find DPoP configuration if enabled
 
 # Check server verifies DPoP if header present

@@ -122,7 +122,7 @@ Scenario-specific mistakes for IGA admin governance panels. General Tide anti-pa
 
 **Why it fails**: DPoP-bound tokens require the DPoP proof header. Without it, TideCloak rejects the request with 400 "DPoP proof is missing".
 
-**Fix**: Use `secureFetch` (or the DPoP-aware fetch wrapper) for all governance API calls. Ensure the admin user's token is DPoP-bound.
+**Fix**: Use the SDK's `fetch` (or the DPoP-aware fetch wrapper) for all governance API calls. Ensure the admin user's token is DPoP-bound.
 
 ---
 

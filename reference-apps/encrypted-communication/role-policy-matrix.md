@@ -40,7 +40,7 @@ This scenario does not require app-specific roles beyond the Tide bootstrap role
 
 ## Shared Encryption Variant
 
-If the app requires **Tide-native shared encryption** (recipients decrypt via `IAMService.doDecrypt`
+If the app requires **Tide-native shared encryption** (recipients decrypt via `IAMService.tide.decrypt`
 with policy bytes, not external crypto), use the ORK's built-in `RelationshipAttestation:1`
 (`relationship-attestation`). No contract is written or deployed. You need:
 

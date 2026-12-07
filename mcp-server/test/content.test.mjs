@@ -227,8 +227,8 @@ export async function run() {
   );
 
   // 1j. The pack must not repeat the unverified negative that caused AP-84's second mistake.
-  //     `GET /clusters/supported-versions?type=tidecloak` and `GET /clusters/versions` both exist;
-  //     claiming otherwise is what sent the previous author to Docker Hub for a substitute.
+  //     The public endpoint is `GET /cluster-types/tidecloak/versions` (Skycloak, 2026-12-07);
+  //     claiming there is none is what sent the previous author to Docker Hub for a substitute.
   const noEndpoint = [];
   for (const d of ["canon", "playbooks", "skills", "prompts", "adapters", "templates"]) {
     for (const f of walkFiles(join(PACK_ROOT, d), [".md", ".sh"])) {
@@ -239,7 +239,7 @@ export async function run() {
         // correction is taught. Only an unretracted assertion is a failure.
         const retracts = /that was wrong|is wrong|was never verified|no longer true|older pack docs|incorrect/i.test(ln);
         if (/(is|are)\s+no\s+versions?\s+endpoint/i.test(ln) && !retracts) {
-          noEndpoint.push(`${r}:${i + 1} (false — /clusters/supported-versions exists)`);
+          noEndpoint.push(`${r}:${i + 1} (false — GET /cluster-types/tidecloak/versions exists)`);
         }
       });
     }
@@ -248,6 +248,29 @@ export async function run() {
     "nothing claims Skycloak has no versions endpoint (AP-84 — it does, behind the API key)",
     noEndpoint.length === 0,
     noEndpoint.join("  "),
+  );
+
+  // 1j-b. Nothing may CALL the dashboard version endpoints. `/clusters/versions` and
+  //     `/clusters/supported-versions` live on app.skycloak.io/api; on the public API `/clusters/<x>`
+  //     takes a cluster ID, so both 400 with `Invalid parameter: cluster_id`. The pack called them
+  //     from 2026-08 to 2026-12 and the script fell back to a stale floor every time. A line that
+  //     names them to retract them (says "not", "dashboard" or "never") is allowed.
+  const dashboardCalls = [];
+  for (const d of ["canon", "playbooks", "skills", "prompts", "adapters", "templates", "reference-apps", "mcp-server/src"]) {
+    for (const f of walkFiles(join(PACK_ROOT, d), [".md", ".sh", ".ts", ".mjs", ".js"])) {
+      const r = rel(f);
+      if (r.includes("node_modules") || r.includes("/dist/")) continue;
+      readFileSync(f, "utf8").split("\n").forEach((ln, i) => {
+        if (!/\/clusters\/(supported-)?versions\b/.test(ln)) return;
+        if (/\b(not|NOT|Not|dashboard|never|Never)\b/.test(ln)) return;
+        dashboardCalls.push(`${r}:${i + 1}`);
+      });
+    }
+  }
+  c.ok(
+    "nothing calls Skycloak's dashboard version endpoints (use GET /cluster-types/tidecloak/versions)",
+    dashboardCalls.length === 0,
+    dashboardCalls.join("  "),
   );
 
   // 1k. Nothing may loop the cluster-create over the version list, retrying downward. The list now
@@ -1106,9 +1129,27 @@ export async function run() {
   const rootVer = parseJson("package.json")?.version;
   const mcpPkgVer = parseJson("mcp-server/package.json")?.version;
   const pluginVer = plugin?.version;
-  const versions = { serverTs: serverVer, rootPkg: rootVer, mcpPkg: mcpPkgVer, pluginJson: pluginVer };
-  const allMatch = serverVer && [rootVer, mcpPkgVer, pluginVer].every((v) => v === serverVer);
-  c.ok("versions are in sync across server.ts / package.json / plugin.json", allMatch, JSON.stringify(versions));
+  // The VSCode extension and the plugin-marketplace manifest publish their OWN version strings and
+  // are NOT covered by any package.json the bump obviously touches. A 1.9.36 release shipped with
+  // vscode-extension/package.json, extension.ts and marketplace.json still at 1.9.35, and the
+  // Marketplace publish failed with "already exists". Pin them all here so the gate catches the miss.
+  const marketVer = market?.plugins?.find((p) => p.name === "raziel")?.version;
+  const vscodePkgVer = parseJson("vscode-extension/package.json")?.version;
+  // extension.ts hardcodes the version as the last arg of each Mcp*ServerDefinition; this tiny file
+  // holds no other quoted semver, so every quoted x.y.z in it must equal the release version.
+  const extTs = packRead("vscode-extension/src/extension.ts") || "";
+  const extVers = [...extTs.matchAll(/"(\d+\.\d+\.\d+)"/g)].map((m) => m[1]);
+  const versions = {
+    serverTs: serverVer, rootPkg: rootVer, mcpPkg: mcpPkgVer, pluginJson: pluginVer,
+    marketplaceJson: marketVer, vscodePkg: vscodePkgVer, extensionTs: [...new Set(extVers)].join(",") || "(none)",
+  };
+  const allMatch =
+    serverVer &&
+    [rootVer, mcpPkgVer, pluginVer, marketVer, vscodePkgVer].every((v) => v === serverVer) &&
+    extVers.length > 0 && extVers.every((v) => v === serverVer);
+  c.ok(
+    "versions are in sync across server.ts / package.json / plugin.json / marketplace.json / vscode-extension",
+    allMatch, JSON.stringify(versions));
 
   // 12. Discovery must stay READ-ONLY. This is the gate, not the comment in the script.
   //     The pack has already enabled IGA on `master` by accident via POST /tide-admin/toggle-iga

@@ -116,7 +116,7 @@ Endpoints use the current `/iga/change-requests/...` surface (replaces legacy `/
 
 | Symptom | Likely cause | Fix |
 |---------|-------------|-----|
-| Authorize returns 401 | Token expired or DPoP not attached | Re-login; ensure `secureFetch` with DPoP |
+| Authorize returns 401 | Token expired or DPoP not attached | Re-login; ensure the SDK's `fetch` with DPoP |
 | Authorize returns 409 | This admin already signed, the CR is not PENDING, or the realm is multiAdmin (`MULTIADMIN_REQUIRES_APPROVAL_ENCLAVE`) | Use `/approve`; a different admin supplies further approvals |
 | MultiAdmin: approval does not record | The `needs-approval` reply was treated as success | Sign `requestModel` in the enclave and POST `/approve` again |
 | Commit returns 412 | Under threshold / unmet dependency | Collect more approvals; commit `dependsOn` CR first |

@@ -213,7 +213,7 @@ export function extractToken(authHeader: string | null): string {
 plain `Bearer` and succeeds — the binding provides none of DPoP's protection.
 
 **The "Tide-specific format" claim was false.** Measured against `@tidecloak/js@0.14.20`
-(`lib/tidecloak-dpop.js` → `generateDPoPProof`), `secureFetch` sends an ordinary RFC 9449 compact
+(`lib/tidecloak-dpop.js` → `generateDPoPProof`), the SDK's `fetch` sends an ordinary RFC 9449 compact
 JWS:
 
 ```js
@@ -397,7 +397,7 @@ export function withAuth(handler: AuthHandler) {
 
       // VERIFY THE PROOF. cnf.jkt on the token is only half the binding: without checking
       // the `DPoP` header a stolen token replays as a plain Bearer and passes (AP-43).
-      // secureFetch sends an ordinary RFC 9449 compact JWS, so this works for it. An earlier
+      // The SDK fetch (secureFetch before 0.14.46) sends an ordinary RFC 9449 compact JWS, so this works for it. An earlier
       // revision of this file said not to re-verify; that was wrong and exploitable.
       if ((jwt as { cnf?: { jkt?: string } }).cnf?.jkt) {
         await verifyDPoP(req, token);   // throws -> caught below -> 401

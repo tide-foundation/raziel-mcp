@@ -618,7 +618,7 @@ const REFERENCE_APP_DIRS = listDirectories("reference-apps").filter((d) => !d.st
 
 // Single source of truth for the version inside this file. Kept in sync with
 // mcp-server/package.json / plugin.json / marketplace.json by a content gate.
-const VERSION = "1.9.36";
+const VERSION = "1.9.37";
 
 // Prepended to every bootstrap-shaped tool response. It sits ABOVE the document, because inside the
 // document it gets read as background and skipped: five successive builds ended with the agent
@@ -757,7 +757,10 @@ export function createServer(opts: ServerOptions = {}): McpServer {
     "   (`tide_branding`) and which details to collect from new users (`tide_onboarding`).",
     "7. **DPoP — on by default in the realm template. Four pieces; login fails if one is missing.** The",
     "   templates already contain all four; check them rather than rebuilding them:",
-    "   - `useDPoP: { mode: 'strict', alg: 'ES256' }` inside the provider `config`",
+    "   - `dpopConfig: { mode: 'strict', alg: 'ES256' }` inside the provider `config`. The key is",
+    "     `dpopConfig` from `@tidecloak/*` 0.14.46 (`latest`); 0.14.41 and earlier used `useDPoP`. Each SDK",
+    "     ignores the other key WITHOUT an error, and login then fails with 400 \"DPoP proof is missing\".",
+    "     Call protected APIs with the hook's `fetch` (it was `secureFetch` before 0.14.46), not plain `fetch`.",
     "   - `public/tide_dpop_auth.html` — call `tide_dpop_asset` and COPY the file it names. Never",
     "     retype it and never fetch it from GitHub.",
     "   - rewrite `/tide_dpop/:path*` → `/tide_dpop_auth.html` in `next.config.ts`",
@@ -2192,7 +2195,7 @@ export function createServer(opts: ServerOptions = {}): McpServer {
     "tide_doctor",
     {
       description:
-        "FIND AND FIX WHAT IS WRONG WITH A TIDE APP, IN ONE COMMAND. Returns the command that checks an app for the faults behind most broken logins and unprotected APIs. It REPAIRS the mechanical ones itself (re-copies the DPoP page byte-exact, corrects a wrong rewrite path, gitignores .env) and prints the exact fix for the rest, which YOU apply — do not pass the list to the user. Covers: DPoP page missing/stale/served without its headers, useDPoP passed as a JSX prop (silently OFF), createTideCloakProxy called without protectedRoutes (protects nothing), adapter without its embedded key, remote JWKS, Bearer-only token parsing, no server-side verification, secrets about to be committed, a destructive change request pending. CALL THIS after scaffolding or changing auth code, BEFORE telling the user it works, and FIRST whenever a login or an API check misbehaves. This tool call itself only returns the command.",
+        "FIND AND FIX WHAT IS WRONG WITH A TIDE APP, IN ONE COMMAND. Returns the command that checks an app for the faults behind most broken logins and unprotected APIs. It REPAIRS the mechanical ones itself (re-copies the DPoP page byte-exact, corrects a wrong rewrite path, gitignores .env) and prints the exact fix for the rest, which YOU apply — do not pass the list to the user. Covers: DPoP page missing/stale/served without its headers, the DPoP option under the wrong key for the installed SDK (useDPoP on 0.14.46+, which reads dpopConfig) or passed as a JSX prop (silently OFF either way), calls the 0.14.46 SDK removed (secureFetch, initIAM, useAuthCallback), createTideCloakProxy called without protectedRoutes (protects nothing), adapter without its embedded key, remote JWKS, Bearer-only token parsing, no server-side verification, secrets about to be committed, a destructive change request pending. CALL THIS after scaffolding or changing auth code, BEFORE telling the user it works, and FIRST whenever a login or an API check misbehaves. This tool call itself only returns the command.",
       inputSchema: {
         appUrl: z.string().optional().describe("URL of the RUNNING app, e.g. http://localhost:3000. Adds checks of what is actually served."),
         realm: z.string().optional().describe("Realm name. Adds read-only realm checks (needs the admin password in .env)."),
@@ -2244,7 +2247,8 @@ export function createServer(opts: ServerOptions = {}): McpServer {
           "| DPoP wiring (Next.js) | a rewrite on the exact path `/tide_dpop` | **Yes** — changed to `/tide_dpop/:path*` |",
           "| Secrets | `.env` not gitignored | **Yes** — added to `.gitignore` |",
           "| DPoP wiring (Next.js) | no rewrite at all, no `Allow-CSP-From`, a catch-all header rule after the relay rule, `frame-ancestors` set | No — your config and CSP are yours; the fix is printed |",
-          "| DPoP on the client | `useDPoP` passed as a JSX prop, where it is ignored and DPoP stays off | No — printed |",
+          "| DPoP on the client | the key does not match the installed SDK (`useDPoP` on 0.14.46+, which reads `dpopConfig`), or it is passed as a JSX prop: ignored either way and DPoP stays off | No — printed |",
+          "| SDK API | a call that `@tidecloak/js` 0.14.46 removed: `secureFetch`, `initIAM`, `useAuthCallback`, `IAMService.doEncrypt` | No — the rename is printed |",
           "| Route protection | `createTideCloakProxy` given the adapter instead of `{ config, protectedRoutes }` — nothing is protected | No — which routes need which roles is a decision |",
           "| API protection | API routes with no server-side token verification, or keys fetched remotely | No — printed |",
           "| Adapter | no `tidecloak.json`, or no embedded key (`jwk`): the realm is not bootstrapped or not licensed | No — bootstrapping needs the user's email and agreement |",
@@ -2561,7 +2565,7 @@ export function createServer(opts: ServerOptions = {}): McpServer {
         "## Do not",
         "",
         "- Use NuGet `Tide.Asgard.*` 0.1.0, `AddTokenExchange`, or a client secret — that is the old API. (0.1.1 is the new API, but this scaffold references source.)",
-        "- Call `builder.AddAsgard()` without `.RequireTokenBinding(...)`, or with `SupportBindings = 0` — Asgard then accepts plain, replayable bearer tokens. Call the API with plain `fetch`/`secureFetch` — only `IAMService.fetch` answers the delegation challenge.",
+        "- Call `builder.AddAsgard()` without `.RequireTokenBinding(...)`, or with `SupportBindings = 0` — Asgard then accepts plain, replayable bearer tokens. Call the API with plain `fetch` (or `secureFetch`, which 0.14.46 removed) — only `IAMService.fetch` answers the delegation challenge.",
         "- Put the identity paths under `Keycloak:` — Asgard (>= 12a4591) reads them from `Asgard:` and silently writes the private keys to the working directory otherwise.",
         "- Drop the audience mapper or put it on the id token only — it must be on the ACCESS token.",
         "- Treat `[Authorize]`/`[RequireExchangeApproval]` as authorization, or let any user deploy policies (AP-91).",

@@ -34,7 +34,7 @@ If the user's request mentions ANY of the following, **STOP** and route to playb
 - "encrypt for others", "selective access"
 - any indication that someone other than the encrypting user needs to decrypt
 
-Self-encryption (this skill) is **permanently user-bound**. It cannot be upgraded to shared encryption later. The SDK call path must be different from the start (`IAMService.doEncrypt(data, policyBytes)` instead of `doEncrypt`/`doDecrypt`). Building self-encryption first and trying to add sharing is a known failure mode (AP-24, session-001).
+Self-encryption (this skill) is **permanently user-bound**. It cannot be upgraded to shared encryption later. The SDK call path must be different from the start (`IAMService.tide.encrypt(data, policyBytes)` instead of `doEncrypt`/`doDecrypt`). Building self-encryption first and trying to add sharing is a known failure mode (AP-24, session-001).
 
 ---
 
@@ -179,7 +179,7 @@ Self-encryption is user-bound. Only the encrypting user can decrypt their own da
 
 **Forbidden response**: Do not rename `_tide_{tag}.selfencrypt` to `_tide_{tag}.encrypt`. The role suffix does not change the encryption model. See AP-26 and T-13.
 
-**If the user actually needs cross-user decryptability**: This is a different encryption model. Route to playbook `setup-forseti-e2ee`. It requires a Forseti contract, policy signing, and `IAMService.doEncrypt(data, signedPolicyBytes)`. Do not attempt this by renaming roles.
+**If the user actually needs cross-user decryptability**: This is a different encryption model. Route to playbook `setup-forseti-e2ee`. It requires a Forseti contract, policy signing, and `IAMService.tide.encrypt(data, signedPolicyBytes)`. Do not attempt this by renaming roles.
 
 ### E2EE ciphertext is undefined or empty
 1. Check Fabric connectivity (SWE iframe loads, no CSP errors)

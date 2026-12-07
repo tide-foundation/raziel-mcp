@@ -81,7 +81,7 @@ This is the load-bearing point, and it must be stated honestly: **hosting the Ti
 Three traps, each of which cost real debugging time:
 
 1. **`identityPlatform` is not schema-validated.** The docs name it, but the API accepts, ignores it, and hands back a **plain Keycloak cluster with no Tide extensions**. Always assert `jq -r '.type'` is `tidecloak`.
-2. **Version namespace follows type.** TideCloak clusters take TideCloak versions (`0.14.x`), Keycloak clusters take Keycloak versions (`26.x`). Crossing them → `400 invalid cluster version`. There is no versions endpoint.
+2. **Version namespace follows type.** TideCloak clusters take TideCloak versions (`0.14.x`), Keycloak clusters take Keycloak versions (`26.x`). Crossing them → `400 invalid cluster version`. The version list is `GET /cluster-types/tidecloak/versions` (below).
 3. **TideCloak is enabled per workspace and is off by default in prod.** Without the entitlement, creation returns an opaque `500 "Failed to create cluster"` rather than a clean 402/403 — the dashboard gates it behind a `has_access` flag with a "Contact" link.
 
 **Version matters more than anything else here** — **VERIFIED**:
@@ -90,26 +90,34 @@ Three traps, each of which cost real debugging time:
 |---|---|---|---|
 | `0.13.13` | yes | **500 — unusable** | untestable |
 | `0.14.11` | yes | works | **500 KEYGEN_FAILED** |
-| `0.14.17` | yes | works | **works** ← verified FLOOR |
+| `0.14.17` | **no — `400 invalid cluster version`** (2026-11-30) | — | — |
+| `0.14.20`, `0.14.41` | yes | works | **`KEYGEN_FAILED`** — `Midgard.FinalizeWallet ... signature failed` (2026-11-30) |
+| `0.14.46` | yes | works | **works** ← measured FLOOR (2026-11-30) |
 
 A broken automation client also breaks Skycloak's own `/clusters/{id}/realms` API, since that proxies through it. Match the `@tidecloak/*` npm SDK version to the cluster version.
 
-**`0.14.17` is the floor, not the version to use. Discover the newest and use that** — run
+Accepted by create is not the same as licensable: only `setUpTideRealm` on a fresh realm shows it.
+
+**`0.14.46` is the floor, not the version to use. Discover the newest and use that** — run
 `templates/shared/skycloak-latest-version.sh`. Hardcoding a pin is the failure mode this replaces: a
 pin keeps provisioning successfully long after it is stale, so nothing ever signals it aged out.
 
 **The version list comes from Skycloak, not Docker Hub.** Skycloak validates the version by exact
 match against a server-side allowlist (`SupportedTideCloak` → `ErrInvalidClusterVersion`,
 `internal/clusters/service.go`), so a tag can be the newest thing Tide published and still be
-rejected. There **is** a versions endpoint — earlier pack revisions said there wasn't, and that error
-is what sent the script to Docker Hub:
+rejected. There **is** a versions endpoint on the public API — earlier pack revisions said there
+wasn't, and that error is what sent the script to Docker Hub:
 
 ```
-GET /clusters/supported-versions?type=tidecloak    → ["0.14.20", ...]
-GET /clusters/versions                             → {"keycloak":[...],"tidecloak":[...]}
+GET /cluster-types/tidecloak/versions              (API key; shape not yet measured)
 ```
 
-Both need the API key. Docker Hub is useful only as a **lag diagnostic** (`--check`): "Skycloak is N
+VERIFIED by Skycloak's statement, 2026-12-07. **Not** `/clusters/versions` or
+`/clusters/supported-versions`: those are dashboard endpoints (`app.skycloak.io/api/clusters/...`).
+On `api.skycloak.io`, `/clusters/<x>` takes a cluster ID, so both return
+`400 Invalid parameter: cluster_id`. The pack named them from 2026-08 until 2026-12.
+
+If discovery fails, stop and report it. Never fall back to the floor as a version. Docker Hub is useful only as a **lag diagnostic** (`--check`): "Skycloak is N
 releases behind what Tide published" is actionable — ask Skycloak to add the version. It is never a
 source for picking one.
 
@@ -126,7 +134,7 @@ Three traps:
 **Use the newest Skycloak offers, and create once.** Do not retry downward on
 `400 invalid cluster version`: the list came from Skycloak, so a rejection is an inconsistency to
 report, not a reason to settle for an older build. Retrying downward is only ever a downgrade, and it
-is what kept clusters coming up old with no error. The `0.14.17` floor never selects an older
+is what kept clusters coming up old with no error. The floor never selects an older
 version — it only refuses to return one when the whole catalogue is below it.
 
 If Skycloak's newest is older than you want, **no client-side change fixes it** — the allowlist is

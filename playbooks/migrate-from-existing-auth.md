@@ -76,7 +76,7 @@ are familiar, but the **token algorithm changes**, the **JWKS source changes**, 
    | JWT verification must accept **EdDSA** | Realm default becomes EdDSA; RS256-only verifiers fail on every request | measured; T-23 |
    | Repin any algorithm allowlist to **EdDSA** | An `RS256` pin rejects valid tokens. Repin — do not unpin | SG-13 |
    | Keys from the **embedded adapter `jwk`**, not a remote JWKS | `createLocalJWKSet(config.jwk)`. The realm's OIDC JWKS also serves an RSA key, so a remote fetch can return the WRONG key with a 200 | I-04, AP-01, GAP-071 |
-   | Wire **DPoP** (four pieces) | Relay page, wildcard rewrite, per-path CSP + `Allow-CSP-From`, `secureFetch` with absolute URLs | I-12, AP-62/70/71/73/74 |
+   | Wire **DPoP** (four pieces) | Relay page, wildcard rewrite, per-path CSP + `Allow-CSP-From`, the SDK's `fetch` (`secureFetch` with absolute URLs up to 0.14.41) | I-12, AP-62/70/71/73/74 |
    | Add the handler at **`/auth/redirect`** | Not `/auth/callback`; omitting it 404s **silently** | I-16, AP-REDIR-01 |
    | Machine-to-machine paths **cannot** move | No headless/service-account Tide identity; ORK signing is browser-only | GAP-063/064 |
 

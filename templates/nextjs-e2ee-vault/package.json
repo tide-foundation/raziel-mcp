@@ -9,7 +9,7 @@
     "init": "bash scripts/init-tidecloak.sh"
   },
   "dependencies": {
-    "@tidecloak/nextjs": "0.14.40",
+    "@tidecloak/nextjs": "0.14.46",
     "jose": "^6.2.13",
     "next": "^16.4.3",
     "react": "^19.3.1",

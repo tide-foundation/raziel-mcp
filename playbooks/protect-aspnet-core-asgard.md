@@ -851,7 +851,7 @@ Source: `GETTING_STARTED.md:341-361`. VERIFIED.
 
 - `IAMService.fetch` adds the DPoP proof, answers the delegation 401 and retries. Pass the token as
   `Bearer` as shown: tidecloak-js answers only for its own token. A plain `fetch`, or published
-  `secureFetch`, gets the 401 and stops. The access token must carry a `jti`.
+  `secureFetch` (pre-0.14.46 SDKs), gets the 401 and stops. The access token must carry a `jti`.
 - **Tide-secured endpoints (lock) open the request enclave mid-call.** If its iframe fails, heimdall
   falls back to a pop-up. The browser can block it, because the click's activation may have lapsed
   during the 401 round trip. `IAMService.fetch` only starts the enclave (`initRequestEnclave`) after
@@ -943,7 +943,7 @@ Delegation and data:
 | Second replica: `Failed to enroll certificate: Forbidden` | Both replicas used one adapter download; each download supersedes the last | One download per replica, in order |
 | `Missing the Tidecloak adaptor. Put it in the 'Keycloak' configuration section, or in the TIDECLOAK_JSON environment variable.` | No adapter | Step 3 |
 | 500: `Name or service not known ({realm}.client.localhost:8443)` | The mTLS vhost does not resolve | `/etc/hosts`; `tide-asgard-realm.sh check` tests it |
-| `401`, `DPoP error="DelegationProofNotFound"`, browser never retries | tidecloak-js older than `fd6c41f`, published `@tidecloak/js`, plain `fetch` or `secureFetch` | `IAMService.fetch` from tidecloak-js `>= fd6c41f`, rebuilt |
+| `401`, `DPoP error="DelegationProofNotFound"`, browser never retries | tidecloak-js older than `fd6c41f`, published `@tidecloak/js` before 0.14.46 (0.14.46 was published after the asgard merge; INFERRED to answer, not measured), plain `fetch` or `secureFetch` | `IAMService.fetch` from tidecloak-js `>= fd6c41f`, rebuilt |
 | `401`, `DelegationProofNotFound` thrown from a lock/exchange call | Endpoint lacks `[RequireExchangeApproval]`, or it is a minimal API | Add it on a controller/action |
 | `401`, `DelegationInvalid` | Stale delegation, wrong key, wrong backend, or `ath` mismatch | See the must-reject list |
 | `401 invalid_token` "requires the DPoP authentication scheme" | DPoP-bound token sent as Bearer | Call through `IAMService.fetch` |

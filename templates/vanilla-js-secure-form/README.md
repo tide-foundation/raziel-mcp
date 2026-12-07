@@ -10,7 +10,7 @@ Minimal vanilla JavaScript project showing Tide auth wiring and a protected form
 - Post-auth redirect handler (`public/auth/redirect.html`)
 - Entry HTML (`public/index.html`)
 
-**Note**: This template uses `IAMService`, the shipped singleton, which supports DPoP. DPoP is enabled and enforced by default; configure it via `useDPoP: { mode: 'strict', alg: 'ES256' }` in the IAMService config. There is no `enableDpop` flag. See `canon/framework-matrix.md`.
+**Note**: This template uses `IAMService`, the shipped singleton, which supports DPoP. DPoP is enabled and enforced by default; configure it via `dpopConfig: { mode: 'strict', alg: 'ES256' }` in the json passed to `IAMService.init()`. Before `@tidecloak/js` 0.14.46 the key was `useDPoP`; 0.14.46 ignores that key without an error. There is no `enableDpop` flag. See `canon/framework-matrix.md`.
 
 ## What this template does NOT include
 
@@ -21,7 +21,7 @@ Minimal vanilla JavaScript project showing Tide auth wiring and a protected form
 
 ## Important: client-side apps cannot enforce authorization
 
-`hasRealmRole()` / `hasClientRole()` and `secureFetch()` in this template send tokens to your backend. The backend must verify them. Without server-side JWT verification, there is no real authorization.
+`hasRealmRole()` / `hasClientRole()` and `fetch()` (`secureFetch()` before 0.14.46) in this template send tokens to your backend. The backend must verify them. Without server-side JWT verification, there is no real authorization.
 
 ## Version policy
 

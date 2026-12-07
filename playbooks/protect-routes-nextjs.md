@@ -545,7 +545,7 @@ useEffect(() => {
 }, [authenticated]);
 ```
 
-Or use SDK's `secureFetch()` (if available) which adds auth headers automatically.
+Or use the hook's `fetch()` (`secureFetch()` before 0.14.46). It does not add the token itself: pre-set `Authorization: Bearer <token>` and it upgrades that to DPoP plus a proof.
 
 ---
 

@@ -31,7 +31,7 @@ Choose the right model before creating roles.
 | Model | SDK method | Who can decrypt | Roles needed |
 |-------|-----------|----------------|--------------|
 | Self-encryption | `doEncrypt`/`doDecrypt` (no policy) | Only the encrypting user | `_tide_{tag}.selfencrypt`, `_tide_{tag}.selfdecrypt` |
-| Policy-governed (VVK) | `IAMService.doEncrypt(data, policyBytes)` | Any user whose doken satisfies the Forseti contract | `_tide_{tag}.selfencrypt`, `_tide_{tag}.selfdecrypt` (voucher gates) + a regular role for the contract |
+| Policy-governed (VVK) | `IAMService.tide.encrypt(data, policyBytes)` | Any user whose doken satisfies the Forseti contract | `_tide_{tag}.selfencrypt`, `_tide_{tag}.selfdecrypt` (voucher gates) + a regular role for the contract |
 
 Self-encryption is simpler. Start here unless you explicitly need sharing.
 

@@ -20,9 +20,9 @@
       // Pass full adapter JSON config, not {configUrl}. (AP-52)
       const configRes = await fetch("/tidecloak.json");
       const config = await configRes.json();
-      await iam.initIAM(config);
+      await iam.init({ ...config, dpopConfig: { mode: "strict", alg: "ES256" } });  // 0.14.46: init, not initIAM
 
-      if (iam.isAuthenticated()) {
+      if (iam.isLoggedIn()) {
         status.textContent = "Redirecting...";
         window.location.assign("/");
       } else {

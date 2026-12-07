@@ -8,7 +8,9 @@
 # checks below are the ones that have each cost a real build hours, gathered into one run:
 #
 #   - the DPoP relay page is missing, stale, or served without its headers
-#   - useDPoP was passed as a JSX prop, where it is silently ignored and DPoP stays OFF
+#   - the DPoP option uses the wrong key for the installed SDK (useDPoP vs dpopConfig) or was passed
+#     as a JSX prop: either way the SDK ignores it without an error and DPoP stays OFF
+#   - code calls SDK functions the installed @tidecloak/js removed (secureFetch, initIAM, useAuthCallback)
 #   - createTideCloakProxy(config) was called without protectedRoutes, so it protects NOTHING
 #   - the adapter JSON has no embedded key, or the verifier fetches keys remotely
 #   - a secret is about to be committed
@@ -93,10 +95,27 @@ src_grep() { # src_grep <grep flags> <pattern>
     --exclude-dir=out --exclude-dir=.tide-pack --exclude-dir=.git . 2>/dev/null
 }
 
-# Is useDPoP set as an option in real code? A mention in a comment (the pack's own verifier has
+# Which DPoP key does the INSTALLED SDK read? Decided by the installed code, not by a version number.
+# @tidecloak/js 0.14.46 reads `dpopConfig`; 0.14.41 and earlier read `useDPoP`. Each ignores the other
+# key without an error. Empty when the SDK is not installed (run npm install first).
+sdk_dpop_key() {
+  local d=node_modules/@tidecloak/js
+  [ -d "$d" ] || { echo ""; return; }
+  if grep -rqs 'dpopConfig' "$d/dist" "$d/lib" 2>/dev/null; then echo "dpopConfig"
+  elif grep -rqs 'useDPoP' "$d/dist" "$d/lib" 2>/dev/null; then echo "useDPoP"
+  else echo ""; fi
+}
+SDK_DPOP_KEY="$(sdk_dpop_key)"
+SDK_VERSION="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' node_modules/@tidecloak/js/package.json 2>/dev/null | head -1)"
+
+# Is a DPoP key set as an option in real code? A mention in a comment (the pack's own verifier has
 # one) must not count, or an app with DPoP off would be reported as having it on.
+sets_key() { # sets_key <key>
+  src_grep -h "$1[[:space:]]*:" | grep -vqE '^[[:space:]]*(\*|//|/\*)'
+}
 uses_dpop() {
-  src_grep -h 'useDPoP[[:space:]]*:' | grep -vqE '^[[:space:]]*(\*|//|/\*)'
+  if [ -n "$SDK_DPOP_KEY" ]; then sets_key "$SDK_DPOP_KEY"
+  else sets_key dpopConfig || sets_key useDPoP; fi
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -138,14 +157,34 @@ fi
 # --- 2. DPoP on the client ---------------------------------------------------------------------
 echo ""
 echo "DPoP — client"
-if src_grep -q '(useDPoP|initOptions)=\{'; then
-  fail "useDPoP / initOptions is passed as a JSX PROP: $(src_grep -l '(useDPoP|initOptions)=\{' | head -3 | tr '\n' ' ')" \
-       "neither provider has that prop, so it is ignored and DPoP stays OFF. Put it inside config: config={{ ...tcConfig, useDPoP: { mode: 'strict', alg: 'ES256' } }}"
-elif uses_dpop; then
-  pass "useDPoP is set in the provider config"
+KEY="${SDK_DPOP_KEY:-dpopConfig}"
+OTHER="useDPoP"; [ "$KEY" = "useDPoP" ] && OTHER="dpopConfig"
+if [ -z "$SDK_DPOP_KEY" ]; then
+  note "@tidecloak/js is not installed here, so the DPoP key is not checked against it. Run npm install and re-run. (0.14.46+ reads dpopConfig; 0.14.41 and earlier read useDPoP.)"
 else
-  warn "useDPoP is not set anywhere" \
-       "DPoP is opt-in on the client. The pack's realm template requires it, so login fails with 400 \"DPoP proof is missing\". Add useDPoP: { mode: 'strict', alg: 'ES256' } inside the provider config."
+  note "installed @tidecloak/js ${SDK_VERSION:-?} reads '$SDK_DPOP_KEY'"
+fi
+if src_grep -q '(useDPoP|dpopConfig|initOptions)=\{'; then
+  fail "the DPoP option is passed as a JSX PROP: $(src_grep -l '(useDPoP|dpopConfig|initOptions)=\{' | head -3 | tr '\n' ' ')" \
+       "neither provider has that prop, so it is ignored and DPoP stays OFF. Put it inside config: config={{ ...tcConfig, $KEY: { mode: 'strict', alg: 'ES256' } }}"
+elif [ -n "$SDK_DPOP_KEY" ] && sets_key "$OTHER" && ! sets_key "$KEY"; then
+  fail "the app sets '$OTHER', but the installed @tidecloak/js ${SDK_VERSION:-} reads '$KEY': $(src_grep -l "$OTHER[[:space:]]*:" | head -3 | tr '\n' ' ')" \
+       "the SDK ignores '$OTHER' without an error, so DPoP is OFF and login fails with 400 \"DPoP proof is missing\". Rename the key to $KEY. The value's shape is the same: { mode: 'strict', alg: 'ES256' }."
+elif uses_dpop; then
+  pass "$KEY is set in the provider config"
+else
+  warn "$KEY is not set anywhere" \
+       "DPoP is opt-in on the client. The pack's realm template requires it, so login fails with 400 \"DPoP proof is missing\". Add $KEY: { mode: 'strict', alg: 'ES256' } inside the provider config."
+fi
+# 0.14.46 removed these. Each fails at build time (useAuthCallback) or at runtime (TypeError).
+if [ "$SDK_DPOP_KEY" = "dpopConfig" ]; then
+  # Code lines only: a comment that names a removed function (the pack's templates have some) is not a call.
+  GONE="$(src_grep -n '\.(secureFetch|initIAM|getTideCloakClient|updateIAMToken)\(|useAuthCallback|IAMService\.(doEncrypt|doDecrypt|getValueFromIdToken|getValueFromToken)\(' \
+          | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(\*|//|/\*)' | cut -d: -f1 | sort -u | head -5 | tr '\n' ' ')"
+  if [ -n "$GONE" ]; then
+    fail "code calls SDK functions that @tidecloak/js ${SDK_VERSION:-0.14.46} removed: $GONE" \
+         "secureFetch -> fetch (hook or IAMService); initIAM(cfg) -> IAMService.init(cfg); useAuthCallback -> on /auth/redirect wait for !isInitializing, then route; IAMService.doEncrypt/doDecrypt -> IAMService.tide.encrypt/decrypt (the hook's doEncrypt/doDecrypt are unchanged); IAMService.getValueFromIdToken/getValueFromToken -> getIdClaim/getClaim; updateIAMToken -> updateToken. See canon/framework-matrix.md."
+  fi
 fi
 
 # --- 3. The DPoP relay page --------------------------------------------------------------------
@@ -255,7 +294,7 @@ fi
 BEARER_ONLY="$(src_grep -l "startsWith\\(['\"]Bearer " | while read -r f; do grep -q 'DPoP' "$f" || echo "$f"; done)"
 if [ -n "$BEARER_ONLY" ]; then
   warn "these files accept only 'Bearer': $(echo "$BEARER_ONLY" | head -3 | tr '\n' ' ')" \
-       "with DPoP on, secureFetch sends 'Authorization: DPoP <token>'. Accept both schemes: /^(Bearer|DPoP) /i"
+       "with DPoP on, the SDK's fetch (secureFetch before 0.14.46) sends 'Authorization: DPoP <token>'. Accept both schemes: /^(Bearer|DPoP) /i"
 fi
 [ "$HAS_API" -eq 0 ] && [ -z "$PROXY_FILES" ] && note "no API routes or proxy found — nothing to check here"
 

@@ -10,7 +10,7 @@ only for the user who just signed the approval, with that user's roles. Keep `se
 The backend rejects tokens without its client id in `aud`, and Token Exchange v2 refuses a subject token
 that lacks it. The mapper must have `access.token.claim=true`.
 
-## AP-AD03: Calling the API with plain fetch or secureFetch
+## AP-AD03: Calling the API with plain fetch, or with secureFetch from an older SDK
 
 Only `IAMService.fetch` (tidecloak-js `main-asgard-merge`) answers the 401 delegation challenge. Anything
 else loops on `DelegationProofNotFound`. tidecloak-js older than `fd6c41f` loops too: it speaks the pre-`12a4591`

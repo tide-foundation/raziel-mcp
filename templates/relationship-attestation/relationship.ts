@@ -43,20 +43,11 @@ const ROLES_FOR: Record<RelationshipAccess, string[]> = {
 };
 const SIGN_REQUEST_EXPIRY_SECONDS = 604800;
 
-// The part of the SDK's internal client this file uses. The SDK has no public equivalent yet.
-interface TideClient {
-  dokenParsed?: Record<string, unknown>;
-  createTideRequest(encodedRequest: Uint8Array): Promise<Uint8Array>;
-  requestTideOperatorApproval(
-    requests: { id: string; request: Uint8Array }[],
-  ): Promise<{ id: string; request: Uint8Array; status: "approved" | "denied" | "pending" }[]>;
-  executeSignRequest(request: Uint8Array, waitForAll?: boolean): Promise<Uint8Array[]>;
-}
-
-function tc(): TideClient {
-  const client = (IAMService as unknown as { _tc: TideClient | null })._tc;
-  if (!client) throw new Error("TideCloak is not initialised: call IAMService.initIAM first");
-  return client;
+// @tidecloak/js 0.14.46 exposes the signing calls as `IAMService.tide`. Earlier versions kept them on a
+// private `_tc` client, which 0.14.46 removed (the core is now a true private field). Requires 0.14.46+.
+function tide() {
+  if (!IAMService.isLoggedIn()) throw new Error("TideCloak is not initialised or not logged in: call IAMService.init first");
+  return IAMService.tide;
 }
 
 const toBase64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
@@ -75,12 +66,16 @@ export interface RelationshipSession {
   canDecrypt: boolean;
 }
 
+// Reads the ACCESS token. 0.14.46 offers no public way to read the doken. The network checks the doken,
+// which carries the same tideuserkey, realm_access and groups claims as the access token (INFERRED: the
+// pack's realm template maps tideuserkey to the access token; a missing groups claim fails the same way
+// in both). These values are for the UI and for building a grant; the network is the check.
 export function readSession(): RelationshipSession {
-  const doken = tc().dokenParsed ?? {};
-  const key = doken["tideuserkey"];
-  const realmAccess = doken["realm_access"] as { roles?: unknown } | undefined;
+  const key = IAMService.getClaim("tideuserkey");
+  const realmAccess = IAMService.getClaim("realm_access") as { roles?: unknown } | undefined;
   const realmRoles = Array.isArray(realmAccess?.roles) ? (realmAccess!.roles as unknown[]).map(String) : [];
-  const groups = Array.isArray(doken["groups"]) ? (doken["groups"] as unknown[]).map(String) : [];
+  const groupsClaim = IAMService.getClaim("groups");
+  const groups = Array.isArray(groupsClaim) ? (groupsClaim as unknown[]).map(String) : [];
   // Copy the claim as-is. Do not re-encode it.
   return { tideUserKey: typeof key === "string" ? key : "", realmRoles, groups, canEncrypt: realmRoles.includes(ENCRYPT_ROLE), canDecrypt: realmRoles.includes(DECRYPT_ROLE) };
 }
@@ -147,10 +142,10 @@ export async function signRelationshipPolicy(grant: RelationshipGrant, adminPoli
   const request = PolicySignRequest.New(policy);
   request.setCustomExpiry(SIGN_REQUEST_EXPIRY_SECONDS);
 
-  const initialised = await tc().createTideRequest(request.encode());
+  const initialised = await tide().createTideRequest(request.encode());
   const id = Models.BaseTideRequest.decode(initialised).getUniqueId();
 
-  const [approval] = await tc().requestTideOperatorApproval([{ id, request: initialised }]);
+  const [approval] = await tide().requestTideOperatorApproval([{ id, request: initialised }]);
   if (!approval || approval.status !== "approved") {
     throw new Error(`the grant was not approved (${approval ? approval.status : "no response"})`);
   }
@@ -159,7 +154,7 @@ export async function signRelationshipPolicy(grant: RelationshipGrant, adminPoli
   const approved = Models.BaseTideRequest.decode(approval.request);
   approved.addPolicy(adminPolicy);
 
-  const signatures = await tc().executeSignRequest(approved.encode(), true);
+  const signatures = await tide().executeSignRequest(approved.encode(), true);
   if (!signatures?.[0]) throw new Error("the network returned no signature");
 
   policy.signature = signatures[0];
@@ -171,12 +166,12 @@ export async function signRelationshipPolicy(grant: RelationshipGrant, adminPoli
 // Errors from the network are thrown unchanged: show them, do not replace them.
 
 export async function encryptForRecord(data: string, recordId: string, signedPolicyB64: string): Promise<string> {
-  const [out] = await IAMService.doEncrypt([{ data, tags: [recordId] }], fromBase64(signedPolicyB64));
+  const [out] = await tide().encrypt([{ data, tags: [recordId] }], fromBase64(signedPolicyB64));
   return typeof out === "string" ? out : toBase64(out);
 }
 
 export async function decryptForRecord(encrypted: string, recordId: string, signedPolicyB64: string): Promise<string> {
-  const [out] = await IAMService.doDecrypt([{ encrypted, tags: [recordId] }], fromBase64(signedPolicyB64));
+  const [out] = await tide().decrypt([{ encrypted, tags: [recordId] }], fromBase64(signedPolicyB64));
   return typeof out === "string" ? out : new TextDecoder().decode(out);
 }
 

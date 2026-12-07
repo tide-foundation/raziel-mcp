@@ -33,7 +33,7 @@ These are not recommendations. Violating any of these defeats Tide's security mo
 4. **Embedded JWKS only**: Use adapter JSON `jwk` field for JWT verification. Do not use `createRemoteJWKSet`. Do not add remote JWKS as a fallback. If `jwk` is missing, fix the adapter export — do not fetch keys remotely. (I-04)
 5. **Adapter JSON with Tide extensions**: Adapter must include `jwk`, `vendorId`, `homeOrkUrl`. Generic Keycloak adapter is insufficient. (I-05, I-13)
 6. **CSP for SWE iframe**: `frame-src '*'` required. Without it, login and E2EE silently fail. (I-06)
-7. **DPoP is a bidirectional lockstep**: Server-side (`dpop.bound.access.tokens: true` in realm template) and client-side (`useDPoP` inside config object, not as JSX prop) must be enabled simultaneously. Use `IAMService.secureFetch` with `await IAMService.getToken()` for API calls (async — must be awaited). The SDK detects the Bearer header and upgrades it to DPoP scheme with proof attached. Absolute URLs required. See `canon/anti-patterns.md` for the `appFetch` wrapper pattern. (I-12)
+7. **DPoP is a bidirectional lockstep**: Server-side (`dpop.bound.access.tokens: true` in realm template) and client-side (`dpopConfig` inside config object, not as JSX prop; `useDPoP` before `@tidecloak` 0.14.46, and each version silently ignores the other key — AP-97) must be enabled simultaneously. Call APIs with the hook's `fetch` or `IAMService.fetch` (`secureFetch` before 0.14.46), with `Authorization: Bearer <token>` pre-set. The SDK detects the Bearer header and upgrades it to DPoP scheme with proof attached. Absolute URLs were required up to 0.14.41. See `canon/anti-patterns.md` for the `appFetch` wrapper pattern. (I-12)
 8. **No single point of bypass**: No admin, server, or ORK can unilaterally bypass threshold enforcement. (I-09)
 9. **E2EE requires online Fabric**: No offline decryption. Browser-E2EE data is never decrypted on a server. If the backend must read the data, Tide's option is Asgard `Lock`/`Unlock` on an ASP.NET Core backend (not E2EE). Never an app-held key. (I-11, AP-96)
 10. **`_tide_enabled` role required**: All Tide users need a `_tide_*` role for the voucher system. Declare `_tide_enabled` in realm.json. (I-14)
@@ -53,12 +53,12 @@ Do not do these. Each defeats a specific invariant or creates a real vulnerabili
 - **Do not** create single-admin bypass paths around IGA. (AP-05)
 - **Do not** skip DPoP verification on protected APIs. (AP-06)
 - **Do not** store plain-text role cookies, ad hoc local auth logic, or fake auth helpers.
-- **Do not** disable DPoP. It is enabled/enforced by default. `IAMService` (the shipped singleton) supports DPoP via `useDPoP: { mode: 'strict', alg: 'ES256' }` in its config — there is no `enableDpop` flag and no separate `TideCloak` class requirement.
+- **Do not** disable DPoP. It is enabled/enforced by default. `IAMService` (the shipped singleton) supports DPoP via `dpopConfig: { mode: 'strict', alg: 'ES256' }` in its config — there is no `enableDpop` flag and no separate `TideCloak` class requirement.
 - **Do not** use named ESM imports from `@tidecloak/verify` — it is CJS. Use default import with defensive interop.
 - **Do not** import `Models`, `PolicySignRequest`, `BaseTideRequest`, `ApprovalType`, or `ExecutionType` from `@tidecloak/nextjs`. That package is the Next.js integration layer only. Import `Models` from `@tideorg/js` and `PolicySignRequest` from `heimdall-tide`. Importing from `@tidecloak/nextjs` returns `undefined` at runtime.
-- **Do not** call `createTideRequest()`, `requestTideOperatorApproval()`, or `executeSignRequest()` on `IAMService`. These methods live on the underlying TideCloak instance at `IAMService._tc`. Calling them on `IAMService` throws `is not a function`.
+- **Do not** call `createTideRequest()`, `requestTideOperatorApproval()`, or `executeSignRequest()` on `IAMService`. On 0.14.46 they are on `IAMService.tide`; up to 0.14.41 on the private TideCloak instance at `IAMService._tc`. Calling them on `IAMService` throws `is not a function`.
 - **Do not** hide UI elements and call it "authorization". Hiding a button is not protecting an API.
-- **Do not** rename `selfencrypt`/`selfdecrypt` to `encrypt`/`decrypt` to enable shared decryption. Role suffix does not change the encryption model. Self-encryption uses `doEncrypt`/`doDecrypt` (identity-bound). Shared encryption requires `IAMService.doEncrypt(data, policyBytes)` with a Forseti contract. (AP-26)
+- **Do not** rename `selfencrypt`/`selfdecrypt` to `encrypt`/`decrypt` to enable shared decryption. Role suffix does not change the encryption model. Self-encryption uses `doEncrypt`/`doDecrypt` (identity-bound). Shared encryption requires `IAMService.tide.encrypt(data, policyBytes)` (`IAMService.doEncrypt` before 0.14.46; the hook's `doEncrypt(data, policyBytes)` works on both) with a Forseti contract. (AP-26)
 - **Do not** use master admin credentials (`admin`/`password`, `grant_type=password`, `admin-cli`) in generated app code. These are bootstrap-only — they belong in `scripts/init*.sh`. Generated app API routes must forward the logged-in user's token to TideCloak admin APIs. (AP-41)
 
 ---
@@ -150,7 +150,7 @@ If no scenario matches, fall back to the standard `tide-setup` skill detection.
 When a user asks to encrypt data, determine the model BEFORE suggesting roles:
 
 1. **Only the encrypting user decrypts?** → Self-encryption. Use `doEncrypt`/`doDecrypt` from `useTideCloak()`. Roles: `_tide_{tag}.selfencrypt`/`.selfdecrypt`.
-2. **Multiple users decrypt the same ciphertext?** → Policy-governed VVK. Use `IAMService.doEncrypt(data, signedPolicyBytes)`. Requires Forseti contract + policy signing + voucher gates + contract role. Route to `setup-forseti-e2ee`.
+2. **Multiple users decrypt the same ciphertext?** → Policy-governed VVK. Use `IAMService.tide.encrypt(data, signedPolicyBytes)`. Requires Forseti contract + policy signing + voucher gates + contract role. Route to `setup-forseti-e2ee`.
 
 **If self-encryption fails**, fix the self-encryption setup (roles, IGA approval, re-login). Do NOT rename roles to `encrypt`/`decrypt`. Do NOT jump to shared encryption as a "fix". See T-13, AP-26.
 

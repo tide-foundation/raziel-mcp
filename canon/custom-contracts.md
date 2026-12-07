@@ -863,7 +863,7 @@ silently picks the wrong one. Match on the name and fail loudly on a miss or on 
 
 **Build and deploy the policy** (browser-side — requires authenticated TideCloak session):
 ```typescript
-const tc = (IAMService as any)._tc;  // Internal TideCloak instance
+const tc = IAMService.tide;  // 0.14.46. Up to 0.14.41: IAMService._tc (removed in 0.14.46)
 
 // (withheld: the contract is uploaded by the Tide team, not from here)
 const policyBytes = policy.toBytes();
@@ -941,7 +941,7 @@ documented separately elsewhere:
 
 For encryption:
 ```typescript
-const ciphertext = await iam.doEncrypt(
+const ciphertext = await iam.tide.encrypt(
   [{ data: plaintext, tags: ['mytag'] }],
   signedPolicyBytes
 )
@@ -949,7 +949,7 @@ const ciphertext = await iam.doEncrypt(
 
 For decryption:
 ```typescript
-const plaintext = await iam.doDecrypt(ciphertext, signedPolicyBytes)
+const plaintext = await iam.tide.decrypt(ciphertext, signedPolicyBytes)
 ```
 
 The signed policy bytes must be stored (e.g., in your database or fetched via admin API) and provided on every encrypt/decrypt call. The ORKs execute the contract and verify the caller's doken against the policy rules.
@@ -1204,8 +1204,8 @@ Available: `System`, `System.Collections.Generic`, `System.Text`, plus SDK types
 - **JSON to createTideRequest**: Pass `Uint8Array` from `signRequest.encode()` (AP-53)
 - **Import BasicCustomRequest from wrong package**: Use `asgard-tide`, not `@tideorg/js` or `@tidecloak/js` (LEARNINGS-ratidefy-batch-001 L-11)
 - **Import from @tidecloak/nextjs**: Use `@tidecloak/js` for Models, `heimdall-tide` for PolicySignRequest, `asgard-tide` for BasicCustomRequest
-- **Call methods on IAMService**: Use `(IAMService as any)._tc` for `createTideRequest`, `executeSignRequest`
-- **Use static IAMService.secureFetch/getToken in React apps**: Use `useTideCloak()` hook instead (AP-58)
+- **Call methods on IAMService directly**: Use `IAMService.tide` (0.14.46; `(IAMService as any)._tc` up to 0.14.41) for `createTideRequest`, `executeSignRequest`
+- **Use static IAMService.fetch/getToken in React apps**: Use `useTideCloak()` hook instead (AP-58)
 - **Assume initializeTideRequest mutates in place**: It returns a new object — capture the return value (AP-59)
 - **Check `_tide_*` roles in contract**: Those are voucher gates, not access control. Use regular roles (AP-25)
 - **Client-side policy logic**: Forseti runs on ORKs, not in the browser (AP-11)

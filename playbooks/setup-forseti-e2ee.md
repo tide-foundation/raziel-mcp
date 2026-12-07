@@ -81,19 +81,19 @@ Requires `_tide_{tag}.selfencrypt` / `_tide_{tag}.selfdecrypt` realm roles.
 
 ### 2. Policy-Governed VVK Encryption (Shared Data)
 
-Uses `IAMService.doEncrypt(data, policyBytes)` WITH a signed policy. Encrypts with VVK (organizational key distributed across ORKs). Any user whose doken satisfies the Forseti policy can decrypt.
+Uses `IAMService.tide.encrypt(data, policyBytes)` (`IAMService.doEncrypt` before `@tidecloak/js` 0.14.46; the hook's `doEncrypt(data, policyBytes)` works on both) WITH a signed policy. Encrypts with VVK (organizational key distributed across ORKs). Any user whose doken satisfies the Forseti policy can decrypt.
 
 ```jsx
 const { IAMService } = useTideCloak();
 
 // Encrypt with VVK + policy (shared: anyone with the right role can decrypt)
-const encrypted = await IAMService.doEncrypt(
+const encrypted = await IAMService.tide.encrypt(
   [{ data: "shared message", tags: ["shared"] }],
   signedPolicyBytes  // MUST be VVK-signed Uint8Array
 );
 
 // Decrypt (any user whose doken satisfies the Forseti contract)
-const decrypted = await IAMService.doDecrypt(
+const decrypted = await IAMService.tide.decrypt(
   [{ encrypted: ciphertext, tags: ["shared"] }],
   signedPolicyBytes
 );
@@ -152,7 +152,7 @@ Getting the order wrong is what makes Forseti feel painful. After the flip, ever
 
 **Do not design a UX that asks an end user to sign a policy.** Policy signing is an *admin* ceremony bound to `tide-realm-admin`. If your product needs per-user encryption setup, that is self-encryption (`doEncrypt`/`doDecrypt`, no policy, no ceremony) — see the sharing gate in `tide-rbac-and-e2ee`. Reach for Forseti only when someone other than the encryptor must decrypt.
 
-**If the app offers a "shared" mode before the policy is signed, gate it.** The realm is not usable for shared encryption until the signature exists; surface that state rather than letting `IAMService.doEncrypt(data, policyBytes)` fail at runtime.
+**If the app offers a "shared" mode before the policy is signed, gate it.** The realm is not usable for shared encryption until the signature exists; surface that state rather than letting `IAMService.tide.encrypt(data, policyBytes)` fail at runtime.
 
 ---
 
@@ -338,8 +338,9 @@ const { BaseTideRequest } = Models;
 ### The 5 Steps
 
 ```js
-const tc = IAMService._tc;
-if (!tc) throw new Error("TideCloak not initialized — user must be logged in before policy signing");
+// 0.14.46: IAMService.tide. Up to 0.14.41: IAMService._tc (removed in 0.14.46).
+if (!IAMService.isLoggedIn()) throw new Error("TideCloak not initialized — user must be logged in before policy signing");
+const tc = IAMService.tide;
 
 // Step 1: Build and initialize the request
 const policyRequest = PolicySignRequest.New(policy);
@@ -373,16 +374,16 @@ const signedBytes = policy.toBytes(); // NOW has VVK signature
 ```js
 const initializeTideRequest = async (request) => {
   return BaseTideRequest.decode(
-    await IAMService._tc?.createTideRequest(request.encode())
+    await IAMService.tide.createTideRequest(request.encode())   // _tc?. up to 0.14.41
   );
 };
 
 const approveTideRequests = async (requests) => {
-  return await IAMService._tc?.requestTideOperatorApproval(requests);
+  return await IAMService.tide.requestTideOperatorApproval(requests);
 };
 
 const executeTideRequest = async (request, waitForAll = false) => {
-  return await IAMService._tc?.executeSignRequest(request, waitForAll);
+  return await IAMService.tide.executeSignRequest(request, waitForAll);
 };
 ```
 
@@ -495,13 +496,13 @@ Signed policy bytes are needed by EVERY user who encrypts or decrypts. Store the
 ENCRYPT (sender):
   1. getSignedPolicy() -> tries server, falls back to sign via enclave + store
   2. Returns { bytes, key }
-  3. IAMService.doEncrypt(data, bytes)
+  3. IAMService.tide.encrypt(data, bytes)
   4. POST /messages with { encryptedMessage, policyKey: key }
 
 DECRYPT (recipient):
   1. GET /messages/inbox -> each message has policyKey
   2. fetchSignedPolicy(token, msg.policyKey) -> fetches from server by key
-  3. IAMService.doDecrypt(data, bytes)
+  3. IAMService.tide.decrypt(data, bytes)
 ```
 
 Store the policy key with each encrypted message so the recipient knows which signed policy to fetch. Different messages may use different policies (different contracts, roles, sharing groups).
@@ -625,13 +626,13 @@ These are prep steps. None produce VVK-signed bytes.
 
 3. ENCRYPT (sender):
    - Fetch signed encryption policy from server
-   - IAMService.doEncrypt([{ data, tags: ["group:{groupId}"] }], signedPolicy)
+   - IAMService.tide.encrypt([{ data, tags: ["group:{groupId}"] }], signedPolicy)
    - ORKs verify: sender's doken has group-member:{groupId} in AccessProof
    - VVK encrypts with scoped tag
 
 4. DECRYPT (recipient):
    - Fetch signed policy from server (by policyKey stored with message)
-   - IAMService.doDecrypt([{ encrypted, tags: ["group:{groupId}"] }], signedPolicy)
+   - IAMService.tide.decrypt([{ encrypted, tags: ["group:{groupId}"] }], signedPolicy)
    - ORKs verify: recipient's doken has group-member:{groupId} in AccessProof
    - VVK decrypts -- plaintext only in recipient's browser
 ```
@@ -723,7 +724,7 @@ const approvalResults = await tc.requestTideOperatorApproval([
 - `@tideorg/js` exports: `Models` (`Policy`, `BaseTideRequest`, `ApprovalType`, `ExecutionType`), `Contracts`
 - `heimdall-tide` exports: `PolicySignRequest`
 - `Tools` includes: `TideMemory` (Tide's serialization format)
-- `IAMService._tc` gives access to the underlying `TideCloak` instance for `createTideRequest()` and `executeSignRequest()`
+- `IAMService.tide` (0.14.46; `IAMService._tc` up to 0.14.41) gives access to `createTideRequest()` and `executeSignRequest()`
 - `RequestEnclave.encrypt(data, policy)` switches flow: `"encrypt"` (self) vs `"policy encrypt"` (VVK) based on whether policy is provided
 - Model IDs must match exactly what the ORK registry expects. Check `ModelRegistry.js` in `@tideorg/js/dist/Models/` for the correct `_name` and `_version`. Policy signing is `"Policy:1"` (not `"PolicySign:1"`).
 
@@ -764,8 +765,8 @@ The forseti-crypto-quickstart is the reference implementation that works against
 - [ ] Voucher gate roles assigned to users (generic `_tide_x.selfencrypt`/`_tide_x.selfdecrypt` for policy-based, or per-tag for self-encryption)
 - [ ] Forseti contract role (`shared-data-access`) assigned to users
 - [ ] Users logged out and back in after role changes
-- [ ] `IAMService.doEncrypt(data, signedPolicyBytes)` succeeds
-- [ ] `IAMService.doDecrypt(data, signedPolicyBytes)` succeeds for authorized user
+- [ ] `IAMService.tide.encrypt(data, signedPolicyBytes)` succeeds
+- [ ] `IAMService.tide.decrypt(data, signedPolicyBytes)` succeeds for authorized user
 - [ ] Decrypt fails for user without the Forseti contract role
 - [ ] Group lifecycle: both role policy and encryption policy signed before marking READY
 
@@ -830,7 +831,7 @@ const encrypted = await doEncrypt([{ data: "shared", tags: ["shared"] }]);
 // This uses self-encryption. Only you can decrypt. No policy, no sharing.
 ```
 
-Use `IAMService.doEncrypt(data, signedPolicyBytes)` for shared data.
+Use `IAMService.tide.encrypt(data, signedPolicyBytes)` for shared data.
 
 ### Do Not Skip Voucher Gate Roles
 

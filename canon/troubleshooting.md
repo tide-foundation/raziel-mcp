@@ -49,8 +49,12 @@ Grep this file for your error text before reading anything else.
 | Enclave refuses to frame your origin, after you "hardened" CSP | You added `frame-ancestors 'self'`. The SWE frames your own origin for silent SSO and the approval popup | Canon specifies **exactly** `frame-src 'self' *` — do not add `frame-ancestors` |
 | The DPoP **popup appears every time** | Symptom, not a setting. The relay runs in an **iframe** first; when that path fails (e.g. it 404s) the SDK falls back to a popup for first-party context | No CSP setting suppresses it. Fix the iframe path (rewrite + headers); then the popup appears only when the browser genuinely blocks third-party storage |
 | Approve / sign / an enclave action silently does nothing; console `Error opening enclave of type: Popup`, or an amber "Pop-ups are currently blocked" bar | The enclave iframe failed and the browser blocked the pop-up fallback | T-27 — allow pop-ups; optionally `registerPopupErrorCallback` (`@tidecloak/js` `0.14.41-staging`+, not in `latest` `0.14.34`) |
-| `Failed to construct 'URL': Invalid URL` / `TypeError: Invalid URL` | **`secureFetch` was given a RELATIVE url.** It derives the DPoP proof's `htu` with a bare `new URL()` and no base (`tidecloak.js:626-627`), so it throws before any request. Reads like a bad adapter config; it is not | AP-74 — `secureFetch(new URL(path, window.location.origin).href)` |
-| 401 on your **own** API routes, with no DPoP error detail | App called its own endpoints with bare `fetch` in a DPoP realm — no `Authorization`, no proof | AP-73 — thread `secureFetch` from `useTideCloak()` into helper modules too |
+| `Failed to construct 'URL': Invalid URL` / `TypeError: Invalid URL` | **`secureFetch` (0.14.41 and earlier) was given a RELATIVE url.** 0.14.46's `fetch` resolves relative URLs, so this row applies only to older SDKs. It derives the DPoP proof's `htu` with a bare `new URL()` and no base (`tidecloak.js:626-627`), so it throws before any request. Reads like a bad adapter config; it is not | AP-74 — `tideFetch(new URL(path, window.location.origin).href)` |
+| `400 "DPoP proof is missing"` at the token endpoint, and the app sets `useDPoP` | **`@tidecloak` 0.14.46 reads `dpopConfig`.** It ignores `useDPoP` without an error, so DPoP is off. Often 0.14.46 arrived through a `^` range under an older pin | Rename the key to `dpopConfig` (same shape). Pin js/react/nextjs to the same exact version. Check: `grep -rlq dpopConfig node_modules/@tidecloak/js/dist`. AP-97 |
+| `Module '"@tidecloak/nextjs"' has no exported member 'useAuthCallback'` / `MISSING_EXPORT useAuthCallback` | 0.14.46 removed `useAuthCallback`. The provider now processes `?code=` during init | On `/auth/redirect`, wait for `!isInitializing`, then route. `canon/redirect-handler.md`. AP-97 |
+| `Invalid parameter: redirect_uri` after upgrading to `@tidecloak` 0.14.46 | `login()`/`logout()` now return to the **current page** by default (0.14.41 used `<origin>/auth/redirect`); the realm allows only `/auth/redirect` | Pass it: `IAMService.doLogin({ redirectUri: \`${origin}/auth/redirect\` })`, same for `doLogout`. Do not widen the realm to `<origin>/*` (AP-94). AP-97 |
+| `TypeError: … secureFetch is not a function` / `initIAM is not a function` / `doEncrypt is not a function` on `IAMService` | Renamed in 0.14.46 | `fetch`, `init`, `IAMService.tide.encrypt`. Full table: `canon/framework-matrix.md` → "SDK 0.14.46 Changed the Client API". AP-97 |
+| 401 on your **own** API routes, with no DPoP error detail | App called its own endpoints with bare `fetch` in a DPoP realm — no `Authorization`, no proof | AP-73 — thread the SDK's `fetch` from `useTideCloak()` into helper modules too |
 | `toggle-iga` returned `{"enabled":true}` when you asked for `false` | The endpoint reads the FORM param `isIGAEnabled`; a JSON body is parsed by nothing and **fails open to true** | Form-encode and assert the response. `tidecloak-bootstrap.md` → toggle-iga |
 | `{"error":…,"conflictingChangeRequestId":…}` from `toggle-iga` | Cannot toggle while change requests are pending | Drain first (`templates/shared/drain-change-requests.py`), then retry |
 | `IDX10503` / `IDX10500` / signature validation failed on EVERY request after migrating | The realm now signs with **EdDSA**; the verifier is RS256-only or pinned to RS256 | AP-82 — run `templates/tidify-preflight/check-tidify.sh`; .NET specifically is T-23 |
@@ -63,6 +67,14 @@ Grep this file for your error text before reading anything else.
 | `IAMService.createTideRequest is not a function` | — | T-16 |
 | `Cannot destructure property 'Policy' of 'Models'` | Imported from `@tidecloak/nextjs` | T-15 / AP-32 |
 | `Client origin could not be verified` | — | T-21 |
+
+### Hosted Skycloak
+
+| Error text | Cause | Fix |
+|---|---|---|
+| `400 Invalid parameter: cluster_id` / `error unmarshaling 'versions' text as *uuid.UUID` on a versions call | Called `/clusters/versions` or `/clusters/supported-versions`. Those are **dashboard** endpoints; on `api.skycloak.io`, `/clusters/<x>` takes a cluster ID | Use `GET /cluster-types/tidecloak/versions` with the API key (`templates/shared/skycloak-latest-version.sh`). Do not fall back to a floor or a guessed version — stop and report |
+| `400 invalid cluster version` on `POST /clusters` | Version is not on Skycloak's allowlist (e.g. `0.14.17`, measured 2026-11-30), is `latest`, or is a Keycloak number on a `tidecloak` cluster | Take a version from the endpoint above; never walk downward (AP-84) |
+| `TIDE-IDPEXT-VENDOR-KEYGEN_FAILED`; cluster log `Midgard.FinalizeWallet: --FAILED--:signature failed` | **Licensing** failed on that TideCloak version (0.14.20 and 0.14.41 on 2026-11-30), not key generation | Recreate on `0.14.46` or newer and license a fresh realm before building on it |
 
 ### No error at all — the silent failures
 
@@ -387,10 +399,10 @@ if (!navigator.onLine) {
 ```javascript
 // Test encrypt/decrypt round-trip
 const plaintext = 'test data';
-const [ciphertext] = await iam.doEncrypt([{ data: plaintext, tags: ['test'] }]);
+const [ciphertext] = await iam.tide.encrypt([{ data: plaintext, tags: ['test'] }]);
 console.log('Encrypted:', ciphertext);  // Should complete within 2-5 seconds
 
-const [decrypted] = await iam.doDecrypt([{ encrypted: ciphertext, tags: ['test'] }]);
+const [decrypted] = await iam.tide.decrypt([{ encrypted: ciphertext, tags: ['test'] }]);
 console.log('Decrypted:', decrypted);  // Should match plaintext
 assert(decrypted === plaintext);
 ```
@@ -445,8 +457,9 @@ For missing file (Cause 1):
 For SDK config (Cause 4) — pass the full adapter JSON from `tidecloak.json`, not destructured fields (AP-52):
 ```typescript
 const config = await fetch('/api/config').then(r => r.json()); // full tidecloak.json
-await iam.initIAM({
-  ...config,
+// 0.14.46: init(json, options) — init options go in the SECOND argument (initIAM(config) before).
+// The default silentCheckSsoRedirectUri is already <origin>/silent-check-sso.html.
+await iam.init(config, {
   silentCheckSsoRedirectUri: `${window.location.origin}/silent-check-sso.html`,
 });
 ```
@@ -507,10 +520,12 @@ grep -r "verifyDPoP\|DPoP.*htm\|DPoP.*htu" server/
 
 For missing header (Cause 1):
 ```typescript
-// Use SDK's secureFetch (automatically adds DPoP)
-// PREREQUISITE: useDPoP must be configured on TideCloakProvider.
-// Without useDPoP, secureFetch does not attach valid DPoP headers and requests fail with 401.
-const response = await iam.secureFetch('/api/protected');
+// Use the SDK's fetch (secureFetch before 0.14.46). It adds the DPoP proof.
+// PREREQUISITE: dpopConfig must be in the provider/init config (useDPoP before 0.14.46).
+// It upgrades only a pre-set `Authorization: Bearer <token>`; without that header it sends no credentials.
+const response = await iam.fetch('/api/protected', {
+  headers: { Authorization: `Bearer ${iam.getToken()}` },
+});
 
 // Or manually add DPoP if not using SDK
 const dpopProof = await generateDPoPProof('GET', '/api/protected');
@@ -1265,7 +1280,7 @@ const { PolicySignRequest } = await import("heimdall-tide");
 const { Policy, ApprovalType, ExecutionType, BaseTideRequest } = Models;
 ```
 
-**Package-boundary rule**: `@tidecloak/nextjs` exports `TideCloakProvider`, `useTideCloak`, `useAuthCallback`, guard components. It does NOT export `Models`, `PolicySignRequest`, or any policy/model helpers. Those come from `@tideorg/js` and `heimdall-tide`.
+**Package-boundary rule**: `@tidecloak/nextjs` exports `TideCloakProvider`, `useTideCloak`, guard components (`useAuthCallback` too, up to 0.14.41). It does NOT export `Models`, `PolicySignRequest`, or any policy/model helpers. Those come from `@tideorg/js` and `heimdall-tide`.
 
 **Related**: [Concepts: SDK Internals](concepts.md#sdk-internals)
 
@@ -1275,12 +1290,12 @@ const { Policy, ApprovalType, ExecutionType, BaseTideRequest } = Models;
 
 **Symptom**: `IAMService.createTideRequest is not a function` (or same for `requestTideOperatorApproval`, `executeSignRequest`) during policy signing.
 
-**Root Cause**: `createTideRequest`, `requestTideOperatorApproval`, and `executeSignRequest` are methods on the underlying **TideCloak** instance, not on `IAMService` directly. The TideCloak instance is accessible at `IAMService._tc`.
+**Root Cause**: `createTideRequest`, `requestTideOperatorApproval`, and `executeSignRequest` are not methods of `IAMService` itself. On `@tidecloak/js` 0.14.46 they are on `IAMService.tide`. Up to 0.14.41 they lived on the private TideCloak instance at `IAMService._tc`, which 0.14.46 removed.
 
 **Diagnostics**:
 
 ```bash
-# Check for direct IAMService calls that should go through _tc
+# Check for direct IAMService calls that should go through IAMService.tide (0.14.46) / _tc (≤ 0.14.41)
 grep -n "IAMService\.createTideRequest\|IAMService\.requestTideOperatorApproval\|IAMService\.executeSignRequest" src/
 # ANY match = wrong call target
 ```
@@ -1293,8 +1308,8 @@ await IAMService.createTideRequest(request);
 await IAMService.requestTideOperatorApproval(requests);
 await IAMService.executeSignRequest(request, true);
 
-// ✅ CORRECT — access the underlying TideCloak instance via _tc
-const tc = IAMService._tc;
+// ✅ CORRECT on 0.14.46 — IAMService.tide (up to 0.14.41: const tc = IAMService._tc)
+const tc = IAMService.tide;
 await tc.createTideRequest(request);
 await tc.requestTideOperatorApproval(requests);
 await tc.executeSignRequest(request, true);
@@ -1304,11 +1319,15 @@ await tc.executeSignRequest(request, true);
 
 | Method | Lives on | NOT on |
 |--------|----------|--------|
-| `createTideRequest()` | `IAMService._tc` (TideCloak) | `IAMService` |
-| `requestTideOperatorApproval()` | `IAMService._tc` (TideCloak) | `IAMService` |
-| `executeSignRequest()` | `IAMService._tc` (TideCloak) | `IAMService` |
-| `doEncrypt()` / `doDecrypt()` | `IAMService` | — |
-| `getToken()` / `getUserInfo()` | `IAMService` | — |
+| Method | 0.14.46 | 0.14.41 and earlier |
+|--------|---------|---------------------|
+| `createTideRequest()` | `IAMService.tide` | `IAMService._tc` |
+| `requestTideOperatorApproval()` | `IAMService.tide` | `IAMService._tc` |
+| `executeSignRequest()` | `IAMService.tide` | `IAMService._tc` |
+| encrypt / decrypt | `IAMService.tide.encrypt` / `decrypt` (hook: `doEncrypt` / `doDecrypt`) | `IAMService.tide.encrypt` / `doDecrypt` |
+| `getToken()` | `IAMService` (synchronous) | `IAMService` (async) |
+
+None of these versions has `getUserInfo()`; read claims instead.
 
 **Related**: [Playbook: setup-forseti-e2ee](../playbooks/setup-forseti-e2ee.md), [Concepts: SDK Internals](concepts.md#sdk-internals)
 
@@ -1329,7 +1348,7 @@ await tc.executeSignRequest(request, true);
 | "TideCloak client not initialized" | `login()` called before SDK finished initializing, check `isInitializing` before guards |
 | `requiresApprovalPopup: true` | Backend cannot auto-approve, must open approval enclave in admin's browser |
 | `Cannot destructure property 'Policy' of 'Models' as it is undefined` | `Models` imported from `@tidecloak/nextjs` (wrong package). Import from `@tideorg/js` instead. See T-15. |
-| `IAMService.createTideRequest is not a function` | `createTideRequest` (and `requestTideOperatorApproval`, `executeSignRequest`) live on `IAMService._tc` (TideCloak), not `IAMService`. See T-16. |
+| `IAMService.createTideRequest is not a function` | `createTideRequest` (and `requestTideOperatorApproval`, `executeSignRequest`) live on `IAMService.tide` (0.14.46) or `IAMService._tc` (≤ 0.14.41), not `IAMService`. See T-16. |
 | `Cannot destructure 'verifyTideCloakToken'` | Very old `@tidecloak/verify` (single-export build); upgrade — current versions ship dual CJS/ESM exports and a plain named import works. Note arg order is `(config, token, allowedRoles?)`. |
 | "Tide realm setup failed" / "Could not set up the Tide realm" | `setUpTideRealm` expects `Content-Type: application/x-www-form-urlencoded` with `email` (`@FormParam`), not JSON. (There is no explicit email-null guard; a missing/blank email surfaces as a downstream setup failure.) |
 | "Could not find configuration for Required Action" | Missing Tide env vars (`SYSTEM_HOME_ORK`, `USER_HOME_ORK`, `THRESHOLD_T`, `THRESHOLD_N`, `PAYER_PUBLIC`) from Docker |
@@ -1378,9 +1397,9 @@ curl -s "$TIDECLOAK_URL/admin/realms/$REALM/iga/change-requests?status=PENDING" 
 3. Approve IGA change requests
 4. User must re-login (roles propagate on next token refresh, up to 120s)
 
-**Forbidden**: Renaming `selfencrypt` to `encrypt` or `selfdecrypt` to `decrypt`. The role suffix does not change the encryption model. The SDK call path (`doEncrypt` from `useTideCloak()` vs `IAMService.doEncrypt(data, policyBytes)`) determines self vs shared. See AP-26.
+**Forbidden**: Renaming `selfencrypt` to `encrypt` or `selfdecrypt` to `decrypt`. The role suffix does not change the encryption model. The SDK call path (`doEncrypt` from `useTideCloak()` vs `IAMService.tide.encrypt(data, policyBytes)`) determines self vs shared. See AP-26.
 
-**When shared encryption IS needed**: If multiple users must decrypt the same ciphertext, this is a different encryption model entirely. Route to playbook `setup-forseti-e2ee`. It requires a Forseti contract, policy signing, and `IAMService.doEncrypt(data, signedPolicyBytes)`.
+**When shared encryption IS needed**: If multiple users must decrypt the same ciphertext, this is a different encryption model entirely. Route to playbook `setup-forseti-e2ee`. It requires a Forseti contract, policy signing, and `IAMService.tide.encrypt(data, signedPolicyBytes)`.
 
 ---
 
@@ -1753,7 +1772,7 @@ Read the `Asgard-Exception` response header and `WWW-Authenticate` first. They n
 | Server certificate requests stuck in `DRAFT` | The realm request they depend on was denied | Cancel them; re-enrol with fresh adapter downloads |
 | Second replica of a backend: `Failed to enroll certificate: Forbidden` | Both replicas used one adapter download. Each download mints a new single-use token (one-week TTL) and supersedes the previous one | One download per replica, in order |
 | `503`, `ResourceCertificateRevoked` / `ResourceCertificateClientMismatch` | Revoked certificate, or key files from another client | Delete `resource.key`, `resource.crt`, `root.crt`; re-enroll with a fresh `enrollment_token` |
-| `401`, `WWW-Authenticate: DPoP error="DelegationProofNotFound"`, browser never retries | tidecloak-js older than `fd6c41f` (it sends `DPoP-Resource-Delegation` and waits for `DPoPDelegationProofNotFound`), published `@tidecloak/js`, plain `fetch` or `secureFetch` | `IAMService.fetch` from tidecloak-js `main-asgard-merge` `>= fd6c41f`, rebuilt (GAP-075) |
+| `401`, `WWW-Authenticate: DPoP error="DelegationProofNotFound"`, browser never retries | tidecloak-js older than `fd6c41f` (it sends `DPoP-Resource-Delegation` and waits for `DPoPDelegationProofNotFound`), published `@tidecloak/js`, plain `fetch` or the SDK's `fetch` | `IAMService.fetch` from tidecloak-js `main-asgard-merge` `>= fd6c41f`, rebuilt (GAP-075) |
 | `DelegationProofNotFound` thrown inside a lock/exchange call | The action lacks `[RequireExchangeApproval]`, or it is a minimal-API endpoint (the attribute is an MVC filter) | Add it on a controller/action; `ApprovalRequirement.TideEnabled` for locking |
 | `401`, `error="DelegationInvalid"` | Delegation stale (> window), from the future, signed by another key, addressed to another backend (`spt`), `ath` for another token, `typ` wrong, or private key in `jwk` | Let `IAMService.fetch` re-sign; check clocks; check the backend's identity |
 | `401 invalid_token`, "DPoP-bound token requires the DPoP authentication scheme, not Bearer" | A DPoP-bound token sent as `Bearer` | Send through `IAMService.fetch` |
@@ -1826,7 +1845,7 @@ VERIFIED (asgard `tests/aspnet/recipes/mtls-exchange.recipe.json`, `mtls-exchang
 **Diagnosis — check all four pieces:**
 
 ```bash
-grep -q "useDPoP" app/providers.tsx  && echo "1 provider OK"   || echo "1 MISSING useDPoP"
+grep -q "dpopConfig" app/providers.tsx  && echo "1 provider OK"   || echo "1 MISSING dpopConfig"
 test -f public/tide_dpop_auth.html   && echo "2 page OK"       || echo "2 MISSING tide_dpop_auth.html"
 grep -q "tide_dpop" next.config.*    && echo "3 rewrite OK"    || echo "3 MISSING /tide_dpop rewrite"
 curl -s -D - -o /dev/null "http://localhost:3000/tide_dpop/iss/a/aud/b/tide_dpop_auth.html" \
@@ -1843,7 +1862,7 @@ curl -s "$TIDECLOAK_URL/admin/realms/$REALM/clients?clientId=$CLIENT" \
 ```
 
 **Fix:**
-1. Add `useDPoP: { mode: 'strict', alg: 'ES256' }` **inside** the `config` object (not as a JSX prop).
+1. Add `dpopConfig: { mode: 'strict', alg: 'ES256' }` **inside** the `config` object (not as a JSX prop). On `@tidecloak` 0.14.41 and earlier the key is `useDPoP`; each version ignores the other key silently (AP-97).
 2. Install the **known-good** `tide_dpop_auth.html` into `public/`:
    ```bash
    # From the MCP (cannot hand you the stale copy):  tide_dpop_asset
@@ -1858,7 +1877,7 @@ curl -s "$TIDECLOAK_URL/admin/realms/$REALM/clients?clientId=$CLIENT" \
    contain `window.opener`. See the reversal note below.
 3. Add the `/tide_dpop/:path*` → `/tide_dpop_auth.html` rewrite.
 4. Add the DPoP CSP **after** any generic CSP rule — the last matching rule wins for a header key, so a generic `/:path*` rule placed later silently overrides it.
-5. Switch API calls to `secureFetch` (absolute URLs only). A plain `fetch` with a Bearer header carries no proof and will be rejected.
+5. Switch API calls to the SDK's `fetch` (`secureFetch` before 0.14.46; absolute URLs on 0.14.41 and earlier). A plain `fetch` with a Bearer header carries no proof and will be rejected.
 
 ### ⚠️ REVERSED 2026-08-17 — this entry previously had it exactly backwards
 
@@ -1899,7 +1918,7 @@ one. Take it from the MCP (`tide_dpop_asset`) or a pack template instead.
 If you have the known-good copy and it still fails after an SDK bump, re-copy it from the installed
 SDK; if that copy also fails, ask the Tide team for the build matching your SDK version.
 
-**Do not "fix" this by removing `useDPoP` alone.** The server still demands proofs and login stays broken. Disabling DPoP requires flipping the client attribute to `false` as well, which on an IGA realm is a change request — and after the realm goes multiAdmin, a human enclave approval.
+**Do not "fix" this by removing `dpopConfig` alone.** The server still demands proofs and login stays broken. Disabling DPoP requires flipping the client attribute to `false` as well, which on an IGA realm is a change request — and after the realm goes multiAdmin, a human enclave approval.
 
 See `playbooks/add-auth-nextjs-fresh.md` (Step 4) for the full configuration, and I-12.
 
@@ -1939,11 +1958,14 @@ source) for the trigger; the timing effect is INFERRED.
 2. To show your own UI, register a callback. `IAMService` has no passthrough, so go through the core
    instance. Register after init resolves; `_tc` is null before that:
    ```js
-   await IAMService.initIAM(config);
-   IAMService._tc?.registerPopupErrorCallback?.(() => showMyAllowPopupsBanner());
+   await IAMService.init(config);
+   IAMService._tc?.registerPopupErrorCallback?.(() => showMyAllowPopupsBanner());   // ≤ 0.14.41 only
    ```
    The optional chaining keeps this safe on `0.14.34`, which lacks the feature. The callback is read
-   when the block happens, so registering late is fine. A block during init itself still gets the
+   when the block happens, so registering late is fine. **On 0.14.46 this is a silent no-op:** `_tc`
+   is gone and the core is a private field. `registerPopupErrorCallback` exists only on a `TideCloak`
+   instance you construct yourself (VERIFIED, published 0.14.46 types, 2026-12-07); through
+   `IAMService` you get the SDK's default notice only. A block during init itself still gets the
    default notice.
 3. Keep the action that needs the enclave **inside the click handler**, with as little awaiting
    before it as possible. Do any preparation (fetching the admin policy, building the request) before

@@ -161,7 +161,7 @@ import tcConfig from '../../data/tidecloak.json';
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <TideCloakProvider
-      config={{ ...tcConfig, useDPoP: { mode: 'strict', alg: 'ES256' } }}
+      config={{ ...tcConfig, dpopConfig: { mode: 'strict', alg: 'ES256' } }}
     >
       {children}
     </TideCloakProvider>
@@ -169,7 +169,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
 }
 ```
 
-**`useDPoP` goes inside the config object**, not as a separate JSX prop. The `TideCloakProvider` only accepts `config` and `children`. VERIFIED (session-002).
+**`dpopConfig` goes inside the config object**, not as a separate JSX prop. The `TideCloakProvider` only accepts `config` and `children`. VERIFIED (session-002).
+
+**The key is `dpopConfig` from `@tidecloak` 0.14.46** (npm `latest`). 0.14.41 and earlier read `useDPoP`. Each version ignores the other key **without an error**, and login then fails with `400 "DPoP proof is missing"`. Pin `@tidecloak/nextjs`, `@tidecloak/react` and `@tidecloak/js` to the same exact version: a `^` range under an older pin pulls 0.14.46 in. Check what is installed: `grep -rlq dpopConfig node_modules/@tidecloak/js/dist && echo dpopConfig || echo useDPoP`. AP-97.
 
 ### DPoP is ON by default — configure it or login breaks
 
@@ -177,14 +179,14 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
 **DPoP is a bidirectional lockstep requirement** (I-12):
 1. **Server-side**: the client attribute `"dpop.bound.access.tokens": "true"` (on by default from the template).
-2. **Client-side**: `useDPoP` in the config object, plus the three supporting pieces below.
+2. **Client-side**: `dpopConfig` in the config object, plus the three supporting pieces below.
 3. **Both must be set simultaneously.** Server-side without client-side → token endpoint returns **400 "DPoP proof is missing"**. Client-side without server-side → proofs generated but ignored.
 
 All **four** pieces are required together. Missing any one breaks login, usually with a misleading error:
 
 | # | Piece | Where |
 |---|---|---|
-| 1 | `useDPoP: { mode: 'strict', alg: 'ES256' }` **inside** `config` | `app/providers.tsx` |
+| 1 | `dpopConfig: { mode: 'strict', alg: 'ES256' }` **inside** `config` | `app/providers.tsx` |
 | 2 | `tide_dpop_auth.html` | `public/` |
 | 3 | rewrite `/tide_dpop/:path*` → `/tide_dpop_auth.html` | `next.config.ts` |
 | 4 | CSP + `Allow-CSP-From` on `/tide_dpop/:path*` | `next.config.ts` |
@@ -253,7 +255,7 @@ via `document.requestStorageAccess({ indexedDB: true })`. When that fails, the S
 **It is version-bound, and the copy in `public/` is not updated by an SDK upgrade.** `@tidecloak/js` ships the file from 0.14.34; earlier versions do not. Re-copy it whenever you change SDK version. If the enclave rejects it (`Popup DPoP verification failed to load`) or the token exchange 500s after a bump, suspect this file first. VERIFIED (LEARNINGS-batch-005 L-05, LEARNINGS-batch-007 L-03).
 
 **Other rules for this page:**
-- The enclave requests it at `/tide_dpop/iss/<hex-issuer>/aud/<hex-client>/tide_dpop_auth.html`, which does not map to the static file — hence the rewrite. The enclave fetches it from your origin. Older SDKs never reference this path; from `@tidecloak/js` 0.14.34 the SDK ships the page and, with `useDPoP` set, **probes this URL at startup** and logs a console error if it 404s — read the browser console after the first load.
+- The enclave requests it at `/tide_dpop/iss/<hex-issuer>/aud/<hex-client>/tide_dpop_auth.html`, which does not map to the static file — hence the rewrite. The enclave fetches it from your origin. Older SDKs never reference this path; from `@tidecloak/js` 0.14.34 the SDK ships the page and, with `dpopConfig` set, **probes this URL at startup** and logs a console error if it 404s — read the browser console after the first load.
 - **Do NOT use a route handler** (`app/tide_dpop/[...path]/route.ts`). Next.js injects a hash-based CSP on route-handler responses that blocks the page's inline script. Static files via rewrites are unaffected. VERIFIED (LEARNINGS-batch-005 L-04).
 - **Do NOT validate the issuer/client hex params.** The enclave already integrity-checks the HTML; server-side validation that fails returns 400 before the HTML loads, killing the popup. VERIFIED (LEARNINGS-batch-005 L-03).
 
@@ -284,7 +286,7 @@ async headers() {
 **Verify all four before debugging anything else:**
 
 ```bash
-grep -q "useDPoP" app/providers.tsx           && echo "1 provider OK"
+grep -q "dpopConfig" app/providers.tsx           && echo "1 provider OK"
 test -f public/tide_dpop_auth.html            && echo "2 page OK"
 grep -q "tide_dpop" next.config.*             && echo "3 rewrite OK"
 # 4: the DPoP-specific CSP must survive, not the generic one:
@@ -293,12 +295,13 @@ curl -s -D - -o /dev/null "http://localhost:3000/tide_dpop/iss/a/aud/b/tide_dpop
 #   want: default-src 'self'; script-src 'unsafe-inline'    (NOT frame-src 'self' *)
 ```
 
-**`secureFetch` usage rules** (required once DPoP is on — a plain `fetch` with a Bearer header has no proof and is rejected):
-- `secureFetch` is available directly on the `useTideCloak()` hook, and also as `IAMService.secureFetch` from `@tidecloak/js`. VERIFIED against `@tidecloak/react` `0.14.17` types.
-- It requires **absolute URLs** — relative paths throw. Wrap it: ``const api = (p, init) => secureFetch(`${window.location.origin}${p}`, init)``.
-- If you use `IAMService.secureFetch` with a manual token, **`getToken()` returns a Promise** — you must `await` it. Without `await` the header becomes `Bearer [object Promise]` and the server rejects with `JWSInvalid: Invalid Compact JWS`. VERIFIED (LEARNINGS-batch-005 L-07).
+**The SDK's `fetch` usage rules** (required once DPoP is on — a plain `fetch` with a Bearer header has no proof and is rejected):
+- On 0.14.46 it is `fetch` on the `useTideCloak()` hook (`const { fetch: tideFetch, token } = useTideCloak()`), and `IAMService.fetch` from `@tidecloak/js`. Up to 0.14.41 it was `secureFetch`. VERIFIED against published `@tidecloak/react` 0.14.46 types (2026-12-07); `secureFetch` against 0.14.17.
+- Pre-set `Authorization: Bearer <token>`. The SDK upgrades only that header to `DPoP <token>` plus a proof.
+- Up to 0.14.41, `secureFetch` required **absolute URLs** — relative paths threw. 0.14.46 resolves relative URLs against `document.baseURI`. An absolute URL works on both.
+- Up to 0.14.41, `IAMService.getToken()` returned a Promise and had to be awaited; without `await` the header became `Bearer [object Promise]` and the server rejected it with `JWSInvalid: Invalid Compact JWS`. VERIFIED (LEARNINGS-batch-005 L-07). The hook's `getToken()` is still async.
 
-**Turning DPoP off is a governed change.** Removing `useDPoP` client-side alone does not disable it — the server still demands proofs, and login breaks with the 400. You must also flip the client attribute to `false`, which on an IGA realm is a change request. After the realm goes multiAdmin that needs a human enclave approval. Keep DPoP on unless you have a specific reason.
+**Turning DPoP off is a governed change.** Removing `dpopConfig` client-side alone does not disable it — the server still demands proofs, and login breaks with the 400. You must also flip the client attribute to `false`, which on an IGA realm is a change request. After the realm goes multiAdmin that needs a human enclave approval. Keep DPoP on unless you have a specific reason.
 
 Edit `app/layout.tsx`:
 ```typescript
@@ -330,7 +333,7 @@ import tcConfig from '../data/tidecloak.json';
 export default function App({ Component, pageProps }: AppProps) {
   return (
     <TideCloakProvider
-      config={{ ...tcConfig, useDPoP: { mode: 'strict', alg: 'ES256' } }}
+      config={{ ...tcConfig, dpopConfig: { mode: 'strict', alg: 'ES256' } }}
     >
       <Component {...pageProps} />
     </TideCloakProvider>
@@ -365,47 +368,51 @@ EOF
 
 **Required for login completion** (I-16). After authentication at TideCloak, the browser redirects back to the app at the configured `redirectUri`. A real page must exist at that path. See [canon/redirect-handler.md](../canon/redirect-handler.md).
 
-**App Router** — create `app/auth/redirect/page.tsx`:
+**App Router** — create `app/auth/redirect/page.tsx`. On `@tidecloak` 0.14.46 the provider processes the
+callback (`?code=`) while it initialises; this page waits, then leaves. `useAuthCallback` was removed in
+0.14.46 and fails the build (AP-97):
 ```typescript
 // app/auth/redirect/page.tsx
 "use client";
 
-import { useAuthCallback } from "@tidecloak/nextjs";
-import { useEffect, useState } from "react";
-
-// Separated so useAuthCallback only runs after hydration (avoids SSR window error).
-function RedirectHandler() {
-  const { isProcessing, isSuccess, error } = useAuthCallback({
-    onSuccess: (returnUrl) => {
-      window.location.assign(returnUrl || "/");
-    },
-    onError: () => {
-      window.location.assign("/");
-    },
-    onMissingVerifierRedirectTo: "/",
-  });
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (!params.has("code") && !params.has("error")) {
-      window.location.assign("/");
-    }
-  }, []);
-
-  if (error) return <p>Authentication failed: {error.message}</p>;
-  if (isProcessing || !isSuccess) return <p>Completing login...</p>;
-  return <p>Redirecting...</p>;
-}
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { useTideCloak } from "@tidecloak/nextjs";
 
 export default function AuthRedirectPage() {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-  if (!mounted) return <p>Loading...</p>;
-  return <RedirectHandler />;
+  const { authenticated, isInitializing, initError } = useTideCloak();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (!isInitializing) router.replace(authenticated ? "/dashboard" : "/");
+  }, [authenticated, isInitializing, router]);
+
+  if (initError) return <p>Authentication failed: {initError.message}</p>;
+  return <p>Completing login...</p>;
 }
 ```
 
-The `useAuthCallback` hook processes the OIDC callback (code exchange) and calls `onSuccess` with the `returnUrl`. On error or missing PKCE verifier (page refresh during login), it redirects back to home.
+**Send login and logout to this page.** On 0.14.46 the hook's `login()`/`logout()` return to the current
+page, which the realm's redirect URIs (`/auth/redirect` only) reject with `Invalid parameter: redirect_uri`.
+Use a small hook instead of the bare `login`/`logout` (the templates ship it as `src/lib/useTideAuth.ts`):
+```typescript
+// lib/useTideAuth.ts
+"use client";
+import { useMemo } from "react";
+import { useTideCloak } from "@tidecloak/nextjs";
+
+export function useTideAuth() {
+  const { IAMService } = useTideCloak();
+  return useMemo(() => {
+    const redirectUri = () => `${window.location.origin}/auth/redirect`;
+    return {
+      login: () => IAMService.doLogin({ redirectUri: redirectUri() }),
+      logout: () => IAMService.doLogout({ redirectUri: redirectUri() }),
+    };
+  }, [IAMService]);
+}
+```
+Do not widen the realm's redirect URIs to `<origin>/*` instead (AP-94).
 
 **Do not** use a bare placeholder page with no callback handling. The page must actively process the callback and redirect.
 

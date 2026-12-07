@@ -27,6 +27,47 @@ For Forseti policy-governed encryption or threshold signing, also install:
 npm install @tideorg/js heimdall-tide asgard-tide
 ```
 
+### SDK 0.14.46 Changed the Client API — Read This First
+
+`@tidecloak/js`, `@tidecloak/react` and `@tidecloak/nextjs` **0.14.46** are npm `latest` (published
+2026-11-19). The stable release before it was **0.14.41**. 0.14.46 renamed or removed most of the client
+API the pack used to teach. **Several old names fail without any error**, so the first thing you see is
+a broken login, not a stack trace.
+
+VERIFIED 2026-12-07 by reading the published 0.14.41 and 0.14.46 tarballs. Build-checked: the pack's
+three app templates build on 0.14.46. A live login on 0.14.46 is NOT measured yet.
+
+| 0.14.41 and earlier | 0.14.46 | How the old name fails on 0.14.46 |
+|---|---|---|
+| `useDPoP: { mode, alg }` in the provider `config` / init json | `dpopConfig: { mode, alg }` (same shape; optional `strictStorage`) | **Silently ignored.** DPoP stays off. On the pack's realm (DPoP required) login fails with `400 "DPoP proof is missing"` |
+| `secureFetch(url, init)` (hook or `IAMService`) | `fetch(url, init)` (hook or `IAMService`). Still set `Authorization: Bearer <token>`; it upgrades to `DPoP <token>` plus a proof | `TypeError: secureFetch is not a function` |
+| `secureFetch` needed an absolute URL | `fetch` resolves a relative URL against `document.baseURI` | — |
+| `useAuthCallback({ onSuccess, ... })` | Gone. The provider processes `?code=` during init. On `/auth/redirect`, wait for `!isInitializing`, then route | Build fails: `no exported member 'useAuthCallback'` |
+| Login/logout returned to `<origin>/auth/redirect` by default | They return to the **current page** by default. Pass `IAMService.doLogin({ redirectUri })` / `doLogout({ redirectUri })` | `Invalid parameter: redirect_uri` on any page other than the one the realm allows |
+| `IAMService.initIAM(config)` | `IAMService.init(json, options?)` — returns `Promise<boolean>`; reads `dpopConfig` and `checkLoginIframe` from `json` | `TypeError` |
+| `IAMService.doEncrypt` / `doDecrypt` | `IAMService.tide.encrypt` / `tide.decrypt`. The **hook's** `doEncrypt` / `doDecrypt` are unchanged | `TypeError` |
+| `(IAMService as any)._tc.createTideRequest` / `requestTideOperatorApproval` / `executeSignRequest` | `IAMService.tide.createTideRequest` / `requestTideOperatorApproval` / `executeSignRequest` (public now) | `_tc` is `undefined` |
+| `_tc.dokenParsed` | No public getter. The core is a true private field. Read the same claims from the access token: `IAMService.getClaim(name)` (INFERRED equivalent; the network still checks the doken) | `undefined` |
+| `IAMService.getValueFromIdToken` / `getValueFromToken` | `IAMService.getIdClaim` / `getClaim`. The **hook's** `getValueFromIdToken` / `getValueFromToken` are unchanged | `TypeError` |
+| `IAMService.getToken()` (async) | `IAMService.getToken()` returns `string \| undefined` synchronously. The hook's `getToken()` is still async | `await` still works; code that chains `.then` breaks |
+| `getIDToken`, `updateIAMToken`, `getTideCloakClient`, `getConfig`, `getBaseUrl`, `isInitialized`, `loadConfig` | `getIdToken`, `updateToken`; the rest have no replacement | `TypeError` |
+| `isAuthenticated()` | Never existed on `IAMService`. Use `isLoggedIn()` (both versions) | `TypeError` |
+
+**Version ranges pull 0.14.46 in.** `@tidecloak/nextjs` 0.14.40 depends on `@tidecloak/js ^0.14.34` and
+`@tidecloak/react ^0.14.33`. A fresh install with no lockfile therefore gets js and react 0.14.46 under a
+0.14.40 pin. Pin **all three** packages to the same exact version.
+
+**Verification.** Check the installed code, not the version you meant to install:
+```bash
+grep -rlq dpopConfig node_modules/@tidecloak/js/dist && echo "reads dpopConfig" || echo "reads useDPoP"
+grep -rnE "useDPoP|secureFetch|useAuthCallback|initIAM" src app --include=*.ts --include=*.tsx | grep -v "^\s*//"
+```
+`tide_doctor` runs both checks and fails on a mismatch.
+
+**Common failure.** The agent copies `useDPoP` from an older doc or from memory. Nothing errors. Login
+fails with `400 "DPoP proof is missing"`, or, on a realm without DPoP enforcement, tokens are plain
+bearer tokens. See AP-97.
+
 ### SDK Package Layer Map
 
 The Tide SDK is split across multiple packages. Each exports different classes. Importing from the wrong package causes undefined exports or runtime errors.
@@ -45,7 +86,8 @@ The Tide SDK is split across multiple packages. Each exports different classes. 
 - `BasicCustomRequest` comes from `asgard-tide` only. Not from `@tideorg/js` or `@tidecloak/js`. VERIFIED (LEARNINGS-ratidefy-batch-001 L-11).
 - `PolicySignRequest` comes from `heimdall-tide`. VERIFIED (LEARNINGS-ratidefy-batch-001 L-12).
 - `Models` from `@tidecloak/nextjs` returns `undefined` at runtime. Import from `@tidecloak/js` or `@tideorg/js`.
-- `secureFetch` and `getToken` must come from the `useTideCloak()` hook, NOT from static `IAMService` import. The static class is not connected to the React provider's auth state. Exception: `(IAMService as any)._tc` works for ORK signing operations. VERIFIED (LEARNINGS-ratidefy-batch-001 L-20).
+- Up to 0.14.41: `secureFetch` and `getToken` must come from the `useTideCloak()` hook, NOT from static `IAMService` import. The static class is not connected to the React provider's auth state. Exception: `(IAMService as any)._tc` works for ORK signing operations. VERIFIED (LEARNINGS-ratidefy-batch-001 L-20).
+- From 0.14.46: the provider initialises the `IAMService` singleton itself (`IAMService.init(resolvedConfig)`), so `IAMService.fetch` / `IAMService.tide.*` share the hook's session. Prefer the hook's `fetch`; it falls back to plain `fetch` only while the provider is still initialising. VERIFIED (published `@tidecloak/react` 0.14.46 source, 2026-12-07).
 
 See [SDK Internals](concepts.md#sdk-internals) for architecture details.
 
@@ -148,20 +190,20 @@ export function Providers({ children }: { children: React.ReactNode }) {
 }
 ```
 
-**Critical**: `TideCloakContextProvider` uses the `configUrl` prop, NOT `configFilePath`. The `useTideCloak()` hook returns flat properties (`authenticated`, `login`, `logout`, `secureFetch`, `getToken`, `hasRealmRole`, etc.) — NOT a `tc` wrapper object. VERIFIED (LEARNINGS-ratidefy-batch-001 L-19).
+**Critical**: `TideCloakContextProvider` uses the `configUrl` prop, NOT `configFilePath`. The `useTideCloak()` hook returns flat properties (`authenticated`, `login`, `logout`, `fetch` (`secureFetch` before 0.14.46), `getToken`, `hasRealmRole`, etc.) — NOT a `tc` wrapper object. VERIFIED (LEARNINGS-ratidefy-batch-001 L-19).
 
-⚠️ **`secureFetch` requires an ABSOLUTE url and is not otherwise distinguishable from `fetch`.**
-`secureFetch('/api/x')` throws `Failed to construct 'URL': Invalid URL` from inside the SDK before any
-request — it derives the DPoP `htu` with a bare `new URL()` and no base. And bare `fetch('/api/x')` to
-your own DPoP-guarded API is a silent 401. The only correct combination is `secureFetch` **with an
-absolute url**, and neither failure points at it (AP-73/AP-74):
+⚠️ **Call your own API with the SDK's `fetch`, never bare `fetch`.** Bare `fetch('/api/x')` to your own
+DPoP-guarded API is a silent 401 (AP-73). Up to 0.14.41, `secureFetch('/api/x')` also threw
+`Failed to construct 'URL': Invalid URL` — it derived the DPoP `htu` with a bare `new URL()` and no base
+(AP-74). 0.14.46's `fetch` resolves a relative URL against `document.baseURI`. An absolute URL works on
+both:
 
 ```typescript
 const absoluteUrl = (path: string) => new URL(path, window.location.origin).href;
-await secureFetch(absoluteUrl('/api/policy/contract'));
+await tideFetch(absoluteUrl('/api/policy/contract'));
 ```
 
-Thread `secureFetch` from the hook **into helper modules** rather than letting them call `fetch`.
+Thread the SDK's `fetch` from the hook **into helper modules** rather than letting them call `fetch`.
 
 ```typescript
 // app/layout.tsx
@@ -185,27 +227,29 @@ The provider reads all config (auth-server-url, realm, resource/clientId, redire
 | Component | From | Props |
 |---|---|---|
 | `TideCloakProvider` | `@tidecloak/nextjs` | **`{ config, children }` ONLY.** Init options must be folded **into `config`** |
-| `TideCloakContextProvider` | `@tidecloak/react` | `config`, `configUrl`, `authMode`, `adapter` and callbacks. **No `useDPoP` or `initOptions` prop.** Options go in `config`, which is merged over the adapter fetched from `configUrl` |
+| `TideCloakContextProvider` | `@tidecloak/react` | `config`, `configUrl`, `authMode`, `adapter` and callbacks. **No `dpopConfig` or `initOptions` prop.** Options go in `config`, which is merged over the adapter fetched from `configUrl` |
 
 ```typescript
 // @tidecloak/nextjs — TideCloakProvider. Its type is { config: Record<string, any>; children: ReactNode }
-<TideCloakProvider config={{ ...tcConfig, useDPoP: { mode: 'strict', alg: 'ES256' } }}>
+<TideCloakProvider config={{ ...tcConfig, dpopConfig: { mode: 'strict', alg: 'ES256' } }}>
 
 // @tidecloak/react — TideCloakContextProvider: options ALSO go inside `config`.
 // It is merged over the adapter JSON fetched from configUrl.
-<TideCloakContextProvider configUrl="/tidecloak.json" config={{ useDPoP: { mode: 'strict', alg: 'ES256' } }}>
+<TideCloakContextProvider configUrl="/tidecloak.json" config={{ dpopConfig: { mode: 'strict', alg: 'ES256' } }}>
 ```
 
-⚠️ Passing `useDPoP` or `initOptions` as a **sibling prop** to EITHER provider **silently does
+⚠️ Passing `dpopConfig` or `initOptions` as a **sibling prop** to EITHER provider **silently does
 nothing** — neither type declares them, so they are ignored rather than rejected, and the app runs
 with plain bearer tokens. Fold them into `config`. VERIFIED 2026-10-07 against `tidecloak-js` `main`:
 `TideCloakProvider` props are `{ config, children }`; `TideCloakContextProviderProps` has no
-`useDPoP` / `initOptions` (`packages/tidecloak-react/src/contexts/TideCloakContextProvider.tsx`).
+`dpopConfig` / `initOptions` (`packages/tidecloak-react/src/contexts/TideCloakContextProvider.tsx`).
 An earlier revision of this file showed them as sibling props on the React provider; that left DPoP off.
 
-**DPoP is opt-in on the client.** With no `useDPoP` in `config` the SDK issues plain bearer tokens and
+**DPoP is opt-in on the client.** With no `dpopConfig` in `config` the SDK issues plain bearer tokens and
 says nothing. Modes are `'strict'` and `'auto'`: `strict` throws at init if the realm does not
 advertise DPoP; `auto` silently runs without it. Use `strict`.
+
+The key is `dpopConfig` from 0.14.46; 0.14.41 and earlier read `useDPoP`, same shape (AP-97).
 
 ES256 is the default and recommended algorithm. ES384, ES512 and EdDSA are also supported. DPoP is required for Tide's full security guarantees — and needs the relay page and CSP wiring in **Browser Prerequisites** below.
 
@@ -255,7 +299,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // With DPoP on, secureFetch sends `Authorization: DPoP <token>`, not `Bearer`. Accept both
+    // With DPoP on, the SDK's fetch sends `Authorization: DPoP <token>`, not `Bearer`. Accept both
     // schemes here, then verify the proof (see DPoP Verification below) when the token has cnf.jkt.
     const jwt = await verifyTideJWT(authHeader.replace(/^(Bearer|DPoP) /i, ''));
 
@@ -570,8 +614,11 @@ in the console, no failed request, no clue pointing at the missing piece.
 
 The redirect path is **`/auth/redirect`** — not `/auth/callback`, which is what almost every other
 OIDC integration uses and the name an agent reaches for by default. The page must **process** the
-callback with `useAuthCallback`, not merely render text, and must be gated on mount because the hook
-touches `window` and throws during SSR. See [redirect-handler.md](redirect-handler.md), AP-REDIR-01/02.
+callback. On 0.14.46 the provider processes `?code=` during init; the page waits for `!isInitializing`,
+then routes (`useAuthCallback` was removed in 0.14.46 and fails the build). Up to 0.14.41 the page called
+`useAuthCallback`, gated on mount because the hook touches `window` and throws during SSR. Since 0.14.46
+login and logout return to the current page unless you pass `redirectUri`, so call
+`IAMService.doLogin({ redirectUri: \`${origin}/auth/redirect\` })` (and `doLogout`) to land here. See [redirect-handler.md](redirect-handler.md), AP-REDIR-01/02.
 
 #### The complete `next.config.ts` — copy this whole block
 
@@ -710,7 +757,7 @@ third-party storage access.
 `redirect_uri`, and the enclave appends `/tide_dpop_auth.html?version=1&openerOrigin=<enclave origin>`
 (VERIFIED 2026-10-07, `tidecloak-idp-extensions` `TideIdentityProvider.java` and the ORK enclave's
 `CMKOnlyEnclave.js`). `lib/tidecloak.js` itself never mentions the path, but from `@tidecloak/js`
-0.14.34 the SDK ships the page and probes this URL at init when `useDPoP` is set, logging a console
+0.14.34 the SDK ships the page and probes this URL at init when `dpopConfig` is set, logging a console
 error on a 404.
 
 ---
@@ -827,9 +874,9 @@ import { TideCloakContextProvider } from '@tidecloak/react';
 import App from './App';
 
 // Config file must be in public/tidecloak.json — do NOT import as a JS module
-// DPoP is OPT-IN: without useDPoP the SDK issues plain bearer tokens, silently. It goes inside
-// `config` — the provider has no `useDPoP` or `initOptions` prop. There is no `enableDpop` flag.
-const options = { useDPoP: { mode: 'strict', alg: 'ES256' } };
+// DPoP is OPT-IN: without dpopConfig the SDK issues plain bearer tokens, silently. It goes inside
+// `config` — the provider has no `dpopConfig` or `initOptions` prop. There is no `enableDpop` flag.
+const options = { dpopConfig: { mode: 'strict', alg: 'ES256' } };
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
@@ -852,7 +899,7 @@ import { useTideCloak, Authenticated, Unauthenticated } from '@tidecloak/react';
 
 function App() {
   return (
-    <TideCloakContextProvider configUrl="/tidecloak.json" config={{ useDPoP: { mode: 'strict', alg: 'ES256' } }}>
+    <TideCloakContextProvider configUrl="/tidecloak.json" config={{ dpopConfig: { mode: 'strict', alg: 'ES256' } }}>
       <AppContent />
     </TideCloakContextProvider>
   );
@@ -870,7 +917,7 @@ function AppContent() {
 }
 ```
 
-**Common failure**: Calling `login()` before initialization completes produces `TideCloak client not initialized - call initIAM() first`.
+**Common failure**: Calling `login()` before initialization completes throws. On 0.14.46 the message is `[IAMService] TidecloakJS not initialized. Make sure to call IAMService.init before using functionalities.`; up to 0.14.41 it was `TideCloak client not initialized - call initIAM() first`.
 
 ---
 
@@ -999,7 +1046,7 @@ import { verifyDPoP } from './lib/auth/dpop';
 export function requireAuth(requiredRole?: string) {
   return async (req: express.Request, res: express.Response, next: express.NextFunction) => {
     const authHeader = req.headers.authorization;
-    // secureFetch sends `DPoP <token>` when DPoP is on; a Bearer-only check rejects every such request.
+    // the SDK's fetch sends `DPoP <token>` when DPoP is on; a Bearer-only check rejects every such request.
     if (!authHeader || !/^(Bearer|DPoP) /i.test(authHeader)) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
@@ -1087,10 +1134,11 @@ import { IAMService } from '@tidecloak/js';
 const iam = IAMService;
 
 // Pass the FULL adapter JSON from tidecloak.json, not a subset.
-// Do NOT destructure into {url, realm, clientId} — initIAM reads
+// Do NOT destructure into {url, realm, clientId} — init reads
 // "auth-server-url", "realm", "resource", "vendorId", "homeOrkUrl", etc.
+// 0.14.46: init(json, options?). Up to 0.14.41 this was initIAM(config) and the key was useDPoP.
 const config = await fetch('/api/config').then(r => r.json());
-await iam.initIAM({ ...config, useDPoP: { mode: 'strict', alg: 'ES256' } });
+await iam.init({ ...config, dpopConfig: { mode: 'strict', alg: 'ES256' } });
 ```
 
 ---
@@ -1099,20 +1147,21 @@ await iam.initIAM({ ...config, useDPoP: { mode: 'strict', alg: 'ES256' } });
 
 ```typescript
 // Listen to auth events
+const redirectUri = `${window.location.origin}/auth/redirect`;   // the URI the realm allows
+
 iam.on('tokenExpired', () => {
   console.log('Token expired, redirecting to login');
-  iam.doLogin();   // optional string returnUrl; the redirect URI comes from config.redirectUri
+  iam.doLogin({ redirectUri });
 });
 
-iam.on('authRefreshSuccess', async () => {
+iam.on('authRefreshSuccess', () => {
   console.log('Token refreshed');
-  const user = await iam.getUserInfo();
-  updateUI(user);
+  updateUI(iam.getIdClaim('preferred_username'));   // no getUserInfo(); read claims
 });
 
 iam.on('authRefreshError', (error) => {
   console.error('Refresh failed', error);
-  iam.doLogin();   // optional string returnUrl; the redirect URI comes from config.redirectUri
+  iam.doLogin({ redirectUri });
 });
 ```
 
@@ -1122,21 +1171,24 @@ iam.on('authRefreshError', (error) => {
 
 ### Login / Logout
 
-`doLogin(returnUrl?: string)` takes an optional return path, not an options object, and `doLogout()`
-takes nothing. The redirect URI is `config.redirectUri`, defaulting to `<origin>/auth/redirect`.
-`IAMService` has **no `getUserInfo()`** on `tidecloak-js` `main`; examples in this file that call it
-predate that — read identity from the token claims instead. VERIFIED 2026-10-07,
-`packages/tidecloak-js/src/IAMService.js`.
+**0.14.46:** `doLogin(loginOpts?)` and `doLogout(logoutOpts?)` take options objects. With no
+`redirectUri` they return to the **current page**, which fails on a realm that allows only
+`/auth/redirect`. Pass it. VERIFIED 2026-12-07, published `@tidecloak/js` 0.14.46.
+**0.14.41 and earlier:** `doLogin(returnUrl?: string)` took a return path and `doLogout()` took nothing;
+the redirect URI was `config.redirectUri`, defaulting to `<origin>/auth/redirect`. VERIFIED 2026-10-07.
+`IAMService` has **no `getUserInfo()`** in either; read identity from the token claims
+(`getIdClaim` on 0.14.46, `getValueFromIdToken` before).
 
 ```typescript
 // Login
+const redirectUri = `${window.location.origin}/auth/redirect`;
 document.getElementById('login-btn').addEventListener('click', () => {
-  iam.doLogin();   // optional string returnUrl; the redirect URI comes from config.redirectUri
+  iam.doLogin({ redirectUri });
 });
 
 // Logout
 document.getElementById('logout-btn').addEventListener('click', () => {
-  iam.doLogout();  // takes no arguments
+  iam.doLogout({ redirectUri });
 });
 ```
 
@@ -1161,18 +1213,21 @@ if (hasAdminRole) {
 ### Secure API Calls
 
 ```typescript
-// Using secureFetch (SDK-provided DPoP-aware fetch)
-const response = await iam.secureFetch('/api/admin/users', {
+// iam.fetch (secureFetch before 0.14.46) is the SDK's DPoP-aware fetch.
+const response = await iam.fetch('/api/admin/users', {
   method: 'GET',
   headers: {
     'Content-Type': 'application/json',
+    Authorization: `Bearer ${iam.getToken()}`,   // required: the SDK upgrades this to DPoP + proof
   },
 });
 
 const users = await response.json();
 ```
 
-**Agent implication**: `secureFetch()` automatically adds `Authorization` and `DPoP` headers.
+**Agent implication**: `iam.fetch()` adds the `DPoP` proof and rewrites the scheme only when the request
+already carries `Authorization: Bearer <the current token>`. Without that header it sends a plain request
+with no credentials. VERIFIED (published 0.14.46 `lib/tidecloak.js`, the DPoP fetch extension's `use()`).
 
 ---
 
@@ -1181,18 +1236,21 @@ const users = await response.json();
 ```typescript
 // Encrypt
 const plaintext = 'sensitive data';
-const [ciphertext] = await iam.doEncrypt([{ data: plaintext, tags: ['ssn'] }]);
+// 0.14.46: iam.tide.encrypt/decrypt (iam.doEncrypt/doDecrypt before)
+const [ciphertext] = await iam.tide.encrypt([{ data: plaintext, tags: ['ssn'] }], null);
+const auth = () => ({ Authorization: `Bearer ${iam.getToken()}` });
 
 // Send to server
-await iam.secureFetch('/api/users', {
+await iam.fetch('/api/users', {
   method: 'POST',
+  headers: { 'Content-Type': 'application/json', ...auth() },
   body: JSON.stringify({ ssn: ciphertext }),
 });
 
 // Decrypt
-const response = await iam.secureFetch('/api/users/123');
+const response = await iam.fetch('/api/users/123', { headers: auth() });
 const data = await response.json();
-const [plaintext] = await iam.doDecrypt([{ encrypted: data.ssn, tags: ['ssn'] }]);
+const [plaintext] = await iam.tide.decrypt([{ encrypted: data.ssn, tags: ['ssn'] }], null);
 ```
 
 ---
@@ -1261,7 +1319,7 @@ function loadTideConfig() {
 ```typescript
 function extractToken(req: Request): string {
   const authHeader = req.headers.get('authorization') || req.headers.authorization;
-  // `Bearer <token>`, or `DPoP <token>` when the client has DPoP on (secureFetch sends the latter).
+  // `Bearer <token>`, or `DPoP <token>` when the client has DPoP on (the SDK's fetch sends the latter).
   const m = /^(Bearer|DPoP) (.+)$/i.exec(authHeader ?? '');
   if (!m) {
     throw new Error('Missing or invalid Authorization header');

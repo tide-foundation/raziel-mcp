@@ -203,9 +203,9 @@ jq '.jwk.keys[0]' data/tidecloak.json
 **Tide-specific configuration** **VERIFIED** (vendor confirmation, GAP-032 resolved):
 ```typescript
 // ES256 is the default and recommended for new projects
-useDPoP: { mode: 'strict', alg: 'ES256' }
+dpopConfig: { mode: 'strict', alg: 'ES256' }
 // EdDSA also supported (with automatic browser fallback)
-useDPoP: { mode: 'strict', alg: 'EdDSA' }
+dpopConfig: { mode: 'strict', alg: 'EdDSA' }
 ```
 
 **Client-side** (automatic via SDK):
@@ -249,14 +249,14 @@ curl -H "Authorization: DPoP $TOKEN" -H "DPoP: $PROOF" https://api.example.com/p
 | Question | If yes | If no |
 |----------|--------|-------|
 | Does only the encrypting user need to decrypt? | **Self-encryption**. Use `doEncrypt`/`doDecrypt` from `useTideCloak()`. Roles: `_tide_{tag}.selfencrypt`/`.selfdecrypt`. | Continue below. |
-| Do multiple users need to decrypt the same ciphertext? | **Policy-governed VVK encryption**. Use `IAMService.doEncrypt(data, signedPolicyBytes)`. Requires Forseti contract + signed policy + voucher gates + contract role. See playbook `setup-forseti-e2ee`. | Self-encryption is sufficient. |
+| Do multiple users need to decrypt the same ciphertext? | **Policy-governed VVK encryption**. Use `IAMService.tide.encrypt(data, signedPolicyBytes)`. Requires Forseti contract + signed policy + voucher gates + contract role. See playbook `setup-forseti-e2ee`. | Self-encryption is sufficient. |
 
 **These are different SDK call paths, different bootstrap flows, and different security models.** Switching from self-encryption to policy-governed encryption is not a role rename. It requires:
 1. A Forseti contract deployed to the ORK network
 2. A Policy object constructed and signed via the 5-step flow
 3. Admin policy attached before commit
 4. Signed policy bytes stored server-side
-5. `IAMService.doEncrypt(data, policyBytes)` instead of `doEncrypt(data, tags)`
+5. `IAMService.tide.encrypt(data, policyBytes)` instead of `doEncrypt(data, tags)`
 
 **If self-encryption fails** (e.g., "User has not been given any access"), fix the self-encryption setup:
 - Check `_tide_{tag}.selfencrypt`/`.selfdecrypt` roles exist and are assigned
@@ -300,15 +300,15 @@ curl -H "Authorization: DPoP $TOKEN" -H "DPoP: $PROOF" https://api.example.com/p
 
 **Verification**:
 ```javascript
-const [ciphertext] = await iam.doEncrypt([{ data: 'secret data', tags: ['test'] }]);
+const [ciphertext] = await iam.tide.encrypt([{ data: 'secret data', tags: ['test'] }]);
 assert(ciphertext !== 'secret data');
-const [plaintext] = await iam.doDecrypt([{ encrypted: ciphertext, tags: ['test'] }]);
+const [plaintext] = await iam.tide.decrypt([{ encrypted: ciphertext, tags: ['test'] }]);
 assert(plaintext === 'secret data');
 ```
 
 **Common confusion**: E2EE is NOT client-side encryption with server key storage. Decryption requires live Fabric threshold. Do not implement offline decrypt fallback.
 
-**Common confusion**: Renaming `_tide_{tag}.selfencrypt` to `_tide_{tag}.encrypt` does NOT switch from self-encryption to shared encryption. The role suffix is a naming convention. The SDK call path (`doEncrypt` vs `IAMService.doEncrypt(data, policyBytes)`) determines the encryption model. See AP-26 in `canon/anti-patterns.md`.
+**Common confusion**: Renaming `_tide_{tag}.selfencrypt` to `_tide_{tag}.encrypt` does NOT switch from self-encryption to shared encryption. The role suffix is a naming convention. The SDK call path (`doEncrypt` vs `IAMService.tide.encrypt(data, policyBytes)`) determines the encryption model. See AP-26 in `canon/anti-patterns.md`.
 
 ---
 

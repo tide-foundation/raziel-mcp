@@ -2,6 +2,66 @@
 
 All notable changes to `@tideorg/mcp` (the Tide Agent Pack) are documented here.
 
+## 1.9.37 — `@tidecloak` 0.14.46 client API (`dpopConfig`) and the Skycloak versions endpoint
+
+### Skycloak: the versions endpoint is `/cluster-types/tidecloak/versions`
+
+The pack asked Skycloak for versions at `/clusters/versions` and `/clusters/supported-versions`. Both
+are **dashboard** endpoints (`app.skycloak.io/api/clusters/...`). On the public API `/clusters/<x>`
+takes a cluster ID, so both returned `400 Invalid parameter: cluster_id` every time, and the script
+fell back to the `0.14.17` floor, which `POST /clusters` now rejects. Skycloak confirmed nothing
+changed on their side (2026-12-07). OBSERVED 2026-11-30 in a hosted build.
+
+- **`skycloak-latest-version.sh` calls `GET /cluster-types/tidecloak/versions`.** VERIFIED by
+  Skycloak's statement; not yet MEASURED by the pack, so the parser accepts a bare list, the usual
+  wrapper keys and `{version}` objects, and prints the raw body if none fit.
+- **No silent fallback.** On any non-200 the script exits 1 with the endpoint and status. It no
+  longer prints the floor as a version.
+- **Floor raised to `0.14.46`.** MEASURED 2026-11-30 on hosted clusters: `0.14.17` is rejected at
+  create; `0.14.20` and `0.14.41` provision but fail licensing with `KEYGEN_FAILED`
+  (`Midgard.FinalizeWallet ... signature failed`); `0.14.46` licenses.
+- Same endpoint fix in `tide-discover.sh`, `provision-tidecloak-skycloak`, `hosting-options`,
+  AP-84, and three new error-text rows in `troubleshooting.md`.
+- **New gate:** no shipped file may call the dashboard version endpoints.
+
+### `@tidecloak` 0.14.46: `dpopConfig`, not `useDPoP`
+
+A user's agent installed `@tidecloak/*` (npm `latest`, 0.14.46) and followed the MCP work order. The work
+order said `useDPoP`. 0.14.46 reads `dpopConfig` and drops `useDPoP` without an error, so DPoP stayed off.
+Reported 2026-12-07; VERIFIED the same day from the published 0.14.41 and 0.14.46 tarballs.
+
+0.14.46 changed more than the key. The pack's templates were broken on it too: `@tidecloak/nextjs`
+0.14.40 depends on `@tidecloak/js ^0.14.34` and `@tidecloak/react ^0.14.33`, so a fresh install pulled
+0.14.46 in under the 0.14.40 pin.
+
+- **New canon table:** `canon/framework-matrix.md` "SDK 0.14.46 Changed the Client API". It covers
+  `useDPoP` → `dpopConfig`, `secureFetch` → `fetch`, `useAuthCallback` removed, the login/logout default
+  `redirectUri` now being the current page, `initIAM` → `init`, `IAMService.doEncrypt` →
+  `IAMService.tide.encrypt`, `_tc` → `IAMService.tide`, `getValueFromIdToken` → `getIdClaim`, and the
+  rest. New **AP-97**.
+- **Templates on 0.14.46, all three packages pinned exactly.**
+  - `dpopConfig` in the providers.
+  - API calls go through the hook's `fetch`. Before this, the templates used plain `fetch` with a bound
+    token, which their own `verifyDpop` rejects.
+  - New `useTideAuth` hook: login and logout pass `redirectUri: <origin>/auth/redirect`, so the realm's
+    exact redirect URI keeps working.
+  - Redirect pages wait for the provider instead of calling `useAuthCallback`.
+  - `relationship.ts` uses `IAMService.tide` and `getClaim`.
+  - The vanilla template uses `init`, `isLoggedIn` (it called `isAuthenticated`, which no version has),
+    `getIdClaim` and `iam.fetch`, and its redirect page now enables DPoP too.
+  - Build-checked: both Next.js templates (`tsc` + `next build`), the Vite template (`vite build`), and
+    `relationship.ts` (`tsc --strict`) pass on 0.14.46. A live login on 0.14.46 is NOT measured.
+- **`tide_doctor` reads the installed SDK.** It learns the DPoP key from `node_modules/@tidecloak/js`.
+  It FAILs on `useDPoP` when the SDK reads `dpopConfig`, and on calls 0.14.46 removed. Two new
+  scaffold tests cover this.
+- **MCP work order** (step 7) names `dpopConfig`, says `useDPoP` is ignored, and says to call APIs with
+  the hook's `fetch`.
+- Docs, skills, playbooks and evals now teach the 0.14.46 names. History and evidence keep the old names,
+  marked as pre-0.14.46.
+
+Known gap: the vanilla template serves a bare `import "@tidecloak/js"` with no bundler, so it does not
+load in a browser as shipped. That predates this change and is not fixed here.
+
 ## 1.9.36 — Backend encryption and decryption: Asgard locking is supported
 
 An agent building a Next.js notes app read I-11 ("no server-side decryption") and an old

@@ -1,43 +1,22 @@
 "use client";
 
-import { useAuthCallback } from "@tidecloak/nextjs";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { useTideCloak } from "@tidecloak/nextjs";
 
-// Separated so useAuthCallback only runs after hydration (avoids SSR window error).
-function RedirectHandler() {
-  const { isProcessing, isSuccess, error } = useAuthCallback({
-    onSuccess: (returnUrl) => {
-      window.location.assign(returnUrl || "/");
-    },
-    onError: () => {
-      window.location.assign("/");
-    },
-    onMissingVerifierRedirectTo: "/",
-  });
+// Post-auth redirect handler (I-16).
+// The provider processes the OIDC callback (?code=...) while it initialises; this page only waits for
+// that to finish, then leaves. @tidecloak 0.14.46 removed useAuthCallback: importing it fails the build.
+// Login and logout both land here (see src/lib/useTideAuth.ts), so "not authenticated" is normal after
+// a logout and is not an error.
+export default function AuthRedirectPage() {
+  const { authenticated, isInitializing, initError } = useTideCloak();
+  const router = useRouter();
 
   useEffect(() => {
-    // If this page is loaded without callback params (direct navigation),
-    // redirect to home.
-    const params = new URLSearchParams(window.location.search);
-    if (!params.has("code") && !params.has("error")) {
-      window.location.assign("/");
-    }
-  }, []);
+    if (!isInitializing) router.replace(authenticated ? "/vault" : "/");
+  }, [authenticated, isInitializing, router]);
 
-  if (error) {
-    return <p>Authentication failed: {error.message}</p>;
-  }
-
-  if (isProcessing || !isSuccess) {
-    return <p>Completing login...</p>;
-  }
-
-  return <p>Redirecting...</p>;
-}
-
-export default function AuthRedirectPage() {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
-  if (!mounted) return <p>Loading...</p>;
-  return <RedirectHandler />;
+  if (initError) return <p>Authentication failed: {initError.message}</p>;
+  return <p>Completing login...</p>;
 }

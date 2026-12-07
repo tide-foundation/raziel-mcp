@@ -13,7 +13,7 @@ Wire the Tide SDK into the application. Own SDK installation, provider setup, co
 | This subagent owns | Hand off to |
 |-------------------|-------------|
 | SDK install (`@tidecloak/nextjs` or `@tidecloak/react`) | — |
-| TideCloakProvider wiring with `useDPoP` in config object | — |
+| TideCloakProvider wiring with `dpopConfig` in config object | — |
 | `tidecloak.json` placement and import | `tide-setup` if file doesn't exist and TideCloak not bootstrapped |
 | `silent-check-sso.html` in `public/` | — |
 | Post-auth redirect handler (`auth/redirect/page.tsx`) | — |
@@ -68,7 +68,7 @@ Wire the Tide SDK into the application. Own SDK installation, provider setup, co
 
 Follow playbook `add-auth-nextjs-fresh`:
 1. Install `@tidecloak/nextjs` (or `@tidecloak/react` for non-Next.js)
-2. Configure provider with `useDPoP` inside config object (not as JSX prop)
+2. Configure provider with `dpopConfig` inside config object (not as JSX prop)
 3. Place `tidecloak.json` at correct path (`data/` for Next.js, `public/` for React/Vite)
 4. Create `public/silent-check-sso.html`
 5. Create post-auth redirect handler at `auth/redirect/page.tsx`
@@ -92,7 +92,7 @@ Fix each missing item per the table in `tide-setup`.
 ## Verification Checklist
 
 - [ ] `@tidecloak/nextjs` (or equivalent) in `package.json`
-- [ ] `TideCloakProvider` wraps the app with `useDPoP` in config object
+- [ ] `TideCloakProvider` wraps the app with `dpopConfig` in config object
 - [ ] `tidecloak.json` exists with `jwk`, `vendorId`, `homeOrkUrl`
 - [ ] Auth **UX states** handled: `isInitializing` renders a skeleton (NOT the sign-in screen), `initError` renders an error, `isRefreshing` does not unmount content, `sessionExpired` explains and offers re-sign-in, Tide actions disabled when `isOffline`. See `canon/ux-states.md`
 - [ ] If progress callbacks are wanted: provider is `TideCloakContextProvider` (`TideCloakProvider` accepts ONLY `config`+`children` and silently drops callbacks) with `onActionNotification` wired to a toast
@@ -123,7 +123,8 @@ Next: Security Engineer | STOP if integration incomplete
 
 - Do not create ad hoc auth wiring. Follow the playbook.
 - Do not use `NEXT_PUBLIC_TIDECLOAK_*` env vars. Use `tidecloak.json` directly. (AP-38)
-- Do not pass `useDPoP` as a JSX prop. It goes inside the config object. (AP-42, session-002)
+- Do not pass `dpopConfig` as a JSX prop. It goes inside the config object. (AP-42, session-002)
+- Do not use the 0.14.41 names on `@tidecloak` 0.14.46: `useDPoP` (ignored silently), `secureFetch`, `useAuthCallback`, `initIAM`. Pin js/react/nextjs to one exact version. (AP-97)
 - Do not modify `tide_dpop_auth.html` — not even styling. The enclave integrity-checks it, and any edit fails login with an unexplained 500 at the token exchange. Copy it byte-exact (`tide_dpop_asset`) and check the hash. The correct page already contains `window.opener`; removing it produces the stale copy (AP-62). (I-12, L-07)
 - Do not forget the DPoP page's own CSP, and do not let the generic app CSP override it — its rule must come last in `headers()`.
 - Do not serve the DPoP auth page from a route handler. Use a `next.config` rewrite — Next.js injects a hash-based CSP on route-handler responses that blocks the page's inline script. (I-12, LEARNINGS-batch-005 L-04)

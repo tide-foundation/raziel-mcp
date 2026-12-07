@@ -1,33 +1,22 @@
-import {
-  useTideCloak,
-  useAuthCallback,
-  Authenticated,
-  Unauthenticated,
-} from "@tidecloak/react";
+import { useEffect } from "react";
+import { useTideCloak, Authenticated, Unauthenticated } from "@tidecloak/react";
+import { useTideAuth } from "./useTideAuth";
 
 // IMPORTANT: isInitializing must be checked BEFORE Authenticated/Unauthenticated guards.
 // Unauthenticated renders during init because the user is not yet authenticated.
 function App() {
-  const { isInitializing } = useTideCloak();
+  const { isInitializing, initError } = useTideCloak();
 
-  // Handle OIDC callback: detect ?code= or ?error= in URL, process the token
-  // exchange, then redirect to the original page or home.
-  const { isCallback, isProcessing, error: callbackError } = useAuthCallback({
-    onSuccess: (returnUrl) => {
-      window.location.assign(returnUrl || "/");
-    },
-    onError: () => {
-      window.location.assign("/");
-    },
-    onMissingVerifierRedirectTo: "/",
-  });
+  // Login and logout return to /auth/redirect (useTideAuth). The provider processes the OIDC callback
+  // while it initialises; once it has, leave the callback path. @tidecloak 0.14.46 removed
+  // useAuthCallback: importing it fails the build.
+  const onCallbackPath = window.location.pathname === "/auth/redirect";
+  useEffect(() => {
+    if (onCallbackPath && !isInitializing) window.location.replace("/");
+  }, [onCallbackPath, isInitializing]);
 
-  if (isCallback) {
-    if (callbackError) return <p>Authentication failed: {callbackError.message}</p>;
-    if (isProcessing) return <p>Completing login...</p>;
-    return <p>Redirecting...</p>;
-  }
-
+  if (initError) return <p>Authentication failed: {initError.message}</p>;
+  if (onCallbackPath) return <p>Completing login...</p>;
   if (isInitializing) return <p>Initializing TideCloak...</p>;
 
   return (
@@ -43,7 +32,7 @@ function App() {
 }
 
 function LoginPage() {
-  const { login } = useTideCloak();
+  const { login } = useTideAuth();
   return (
     <div>
       <h1>Internal Dashboard</h1>
@@ -53,7 +42,8 @@ function LoginPage() {
 }
 
 function Dashboard() {
-  const { hasRealmRole, logout, token } = useTideCloak();
+  const { hasRealmRole, token, fetch: tideFetch } = useTideCloak();
+  const { logout } = useTideAuth();
 
   // hasRealmRole() is UI gating only. It does NOT protect APIs.
   // Your backend must verify JWT server-side for any protected endpoint.
@@ -62,7 +52,9 @@ function Dashboard() {
   async function fetchProtectedData() {
     // Replace this URL with your actual backend API.
     // The backend MUST verify the JWT server-side. This template has no backend.
-    const res = await fetch("http://localhost:4000/api/data", {
+    // The hook's fetch sees `Bearer <token>` and upgrades it to `DPoP <token>` plus a proof.
+    // A plain fetch sends a DPoP-bound token without a proof, and the server's proof check rejects it (401).
+    const res = await tideFetch("http://localhost:4000/api/data", {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) {

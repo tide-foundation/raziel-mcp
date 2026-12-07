@@ -328,28 +328,27 @@ return Decision
 - **ES256** (ECDSA P-256) — **default**. Recommended for new projects due to universal browser WebCrypto support.
 - **EdDSA** (Ed25519) — supported, with automatic fallback logic for browsers that lack Ed25519.
 
-The algorithm is negotiated at runtime via the server's `dpop_signing_alg_values_supported` OIDC metadata field. Apps may override the default with `useDPoP.alg`. ES384/ES512 are declared in types but not implemented (would throw at runtime).
+The algorithm is negotiated at runtime via the server's `dpop_signing_alg_values_supported` OIDC metadata field. Apps may override the default with `dpopConfig.alg`. ES384/ES512 are declared in types but not implemented (would throw at runtime).
 
 ```typescript
 // Recommended for new projects (ES256 is the default)
-useDPoP: { mode: 'strict', alg: 'ES256' }
+dpopConfig: { mode: 'strict', alg: 'ES256' }
 // EdDSA also supported
-useDPoP: { mode: 'strict', alg: 'EdDSA' }
+dpopConfig: { mode: 'strict', alg: 'EdDSA' }
 ```
 
 **DPoP enablement**: DPoP is configured per-client in TideCloak via the client attribute `"dpop.bound.access.tokens": "true"`. This is NOT a realm-wide setting. **VERIFIED** (test-cases realm.json)
 
-**DPoP client SDK**: DPoP is enabled and enforced by default across the TideCloak SDKs. Configure it via the `useDPoP` option (there is no `enableDpop` flag — that option does not exist in the current SDK). Use the `TideCloak` class (not `IAMService`) for the DPoP-signing client:
+**DPoP client SDK**: DPoP is **opt-in on the client** (I-12). The option key is `dpopConfig` from `@tidecloak/js` 0.14.46 and `useDPoP` in 0.14.41 and earlier; each version ignores the other key without an error (AP-97). There is no `enableDpop` flag. Omit the key and the SDK issues plain bearer tokens.
 ```typescript
-const tc = new TideCloak({ url, realm, clientId, vendorId, homeOrkUrl, ... });
-// useDPoP defaults to { mode: 'strict' }; pass it explicitly to set alg or relax the mode:
-//   useDPoP: false                       → disable DPoP entirely
-//   useDPoP: { mode: 'auto' }            → use DPoP only when the realm advertises it
-//   useDPoP: { mode: 'strict', alg: 'ES256' } → require DPoP (default), pin the algorithm
-await tc.init({ onLoad: "check-sso", pkceMethod: "S256", useDPoP: { mode: "strict", alg: "ES256" } });
-// tc.secureFetch() auto-attaches DPoP headers
+// Through the provider or IAMService, the key goes in the config/json, not as a JSX prop:
+//   dpopConfig: { mode: 'strict', alg: 'ES256' } → require DPoP, pin the algorithm (recommended)
+//   dpopConfig: { mode: 'auto' }                 → fall back to Bearer if the server returns no DPoP token
+//   (no dpopConfig)                              → DPoP off
+await IAMService.init({ ...adapterJson, dpopConfig: { mode: "strict", alg: "ES256" } });
+// IAMService.fetch() (secureFetch before 0.14.46) upgrades `Authorization: Bearer <token>` to DPoP + proof
 ```
-**VERIFIED** (tidecloak-js `IAMService.js` on `main` — `useDPoP` default `{ mode: 'strict' }`)
+**VERIFIED** (published `@tidecloak/js` 0.14.46: `if (initOptions.dpopConfig)`, no default; 2026-12-07). An earlier revision of this section said DPoP defaulted to `{ mode: 'strict' }`; that was never true of the shipped SDK (GAP_REGISTER, I-12 correction).
 
 **Server-side verification pattern** **VERIFIED** (keylessh `server/auth.ts`, test-cases `dpop-protected/route.ts`):
 1. Extract `Authorization: DPoP <token>` (NOT `Bearer`)
@@ -367,7 +366,7 @@ Alternative: use `oauth2-dpop` npm package + `jose` for simpler verification. **
 **Agent implication**:
 - DPoP required for Tide's full security guarantees **VERIFIED** (vendor confirmation, GAP-032 resolved). Disabling degrades security.
 - ES256 is the default algorithm. EdDSA supported with automatic fallback. ES384/ES512 not implemented.
-- SDK provides DPoP client-side via `TideCloak.secureFetch()`; server must verify proof
+- SDK provides DPoP client-side via `TideCloak.fetch()`; server must verify proof
 - Replay protection requires in-memory `jti` cache with TTL
 
 **Common confusion**: DPoP is NOT bearer token. Authorization header uses `DPoP` scheme, not `Bearer`. Each request requires fresh proof. Do not cache DPoP headers.
@@ -582,7 +581,7 @@ Note: The `SimpleTagBasedDecryptionContract` is one built-in default contract th
 - Use for: personal vaults, user-private data
 
 **Model 2: Policy-governed VVK encryption** (with signed policy):
-- SDK calls: `IAMService.doEncrypt(data, signedPolicyBytes)` / `IAMService.doDecrypt(data, signedPolicyBytes)`
+- SDK calls: `IAMService.tide.encrypt(data, signedPolicyBytes)` / `IAMService.tide.decrypt(data, signedPolicyBytes)` (`IAMService.doEncrypt` / `doDecrypt` before 0.14.46)
 - Encrypts with VVK (organizational key distributed across ORKs)
 - Any user whose doken satisfies the Forseti contract can decrypt
 - Requires a signed Forseti policy with a custom contract
@@ -603,7 +602,7 @@ Note: The `SimpleTagBasedDecryptionContract` is one built-in default contract th
 **The 5 steps**:
 
 ```js
-const tc = IAMService._tc;
+const tc = IAMService.tide;  // 0.14.46. Up to 0.14.41: IAMService._tc (removed in 0.14.46)
 
 // Step 1: Initialize the request
 const initialized = await tc.createTideRequest(request.encode());
@@ -648,7 +647,7 @@ const signedBytes = policy.toBytes(); // NOW has VVK signature
 **What it is**: Internal structure of Tide SDK packages and their exports. **VERIFIED** (operational exemplars: forseti-crypto-quickstart, tidewarden, keylessh)
 
 **Package responsibilities** **VERIFIED** (runtime confirmation, GAP-042):
-- **`@tidecloak/nextjs`** — Next.js integration layer. Exports `TideCloakProvider`, `useTideCloak`, `useAuthCallback`, `Authenticated`/`Unauthenticated`, guard components. Does NOT export `Models`, `PolicySignRequest`, `BaseTideRequest`, `ApprovalType`, `ExecutionType`, or any policy/model helpers. Importing these from `@tidecloak/nextjs` returns `undefined` at runtime.
+- **`@tidecloak/nextjs`** — Next.js integration layer. Exports `TideCloakProvider`, `useTideCloak`, `Authenticated`/`Unauthenticated`, guard components (`useAuthCallback` up to 0.14.41; removed in 0.14.46). Does NOT export `Models`, `PolicySignRequest`, `BaseTideRequest`, `ApprovalType`, `ExecutionType`, or any policy/model helpers. Importing these from `@tidecloak/nextjs` returns `undefined` at runtime.
 - **`@tideorg/js`** — Exports `Models` (`Policy`, `BaseTideRequest`, `ExecutionType`, `ApprovalType`) and `Contracts` (`GenericResourceAccessThresholdRoleContract`). **This is the preferred import source for Models and Contracts.**
 - **`heimdall-tide`** — Exports `PolicySignRequest`. Use `PolicySignRequest.New(policy)` to construct policy signing requests. **This is the preferred import source for PolicySignRequest.**
 - **`@tidecloak/js`** — Core TideCloak JS SDK. Exports `IAMService`, `TideCloak` (for DPoP). Re-exports `Models` from `@tideorg/js` and `PolicySignRequest` from `heimdall-tide`, but the re-exports may be incomplete. Prefer importing from the source packages directly.
@@ -670,8 +669,8 @@ import { PolicySignRequest } from "heimdall-tide";
 import { IAMService } from "@tidecloak/js";
 import { TideCloak } from "@tidecloak/js";  // for DPoP flows
 
-// Policy signing methods live on the TideCloak instance, not IAMService:
-const tc = IAMService._tc;  // underlying TideCloak instance
+// Policy signing methods: IAMService.tide on 0.14.46; the private IAMService._tc up to 0.14.41.
+const tc = IAMService.tide;
 await tc.createTideRequest(request);
 await tc.requestTideOperatorApproval(requests);
 await tc.executeSignRequest(request, waitForAll);

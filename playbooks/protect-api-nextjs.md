@@ -229,7 +229,7 @@ export async function GET(req: NextRequest) {
   }
 
   // Accept both Bearer and DPoP schemes.
-  // When useDPoP is enabled, secureFetch upgrades Bearer to DPoP.
+  // When dpopConfig is enabled, the SDK's fetch upgrades Bearer to DPoP.
   let token: string;
   if (authHeader.startsWith('Bearer ')) {
     token = authHeader.substring(7);
@@ -286,7 +286,7 @@ export function withAuth(handler: AuthenticatedHandler) {
     }
 
     // Accept both Bearer and DPoP schemes.
-    // When useDPoP is enabled, secureFetch upgrades Bearer to DPoP.
+    // When dpopConfig is enabled, the SDK's fetch upgrades Bearer to DPoP.
     let token: string;
     if (authHeader.startsWith('Bearer ')) {
       token = authHeader.substring(7);
@@ -303,7 +303,7 @@ export function withAuth(handler: AuthenticatedHandler) {
       // dpop.bound.access.tokens=true, so every legitimate token carries
       // cnf.jkt; one without it is a misconfigured client or a downgrade
       // attempt. Do NOT re-verify the proof itself when the client uses
-      // secureFetch — its proofs are Tide-specific, not RFC 9449. (I-12, SG-03)
+      // the SDK's fetch — its proofs are Tide-specific, not RFC 9449. (I-12, SG-03)
       if (REQUIRE_DPOP && !(jwt as { cnf?: { jkt?: string } }).cnf?.jkt) {
         return Response.json({ error: 'Unauthorized' }, { status: 401 });
       }
@@ -386,11 +386,11 @@ export default async function handler(
 
 ---
 
-## DPoP Verification (Required When useDPoP Is Configured)
+## DPoP Verification (Required When dpopConfig Is Configured)
 
 **Required for Tide's full security guarantees**: DPoP (Demonstration of Proof-of-Possession) prevents session hijacking and provides phishing-resistant authentication.
 
-When `useDPoP` is configured on the client-side `TideCloakProvider`, the access token contains a `cnf.jkt` claim binding it to the DPoP key. The server **must** verify the DPoP proof for these tokens. A DPoP-bound token sent without a valid proof is a stolen or replayed token — reject it with 401.
+When `dpopConfig` is configured on the client-side `TideCloakProvider`, the access token contains a `cnf.jkt` claim binding it to the DPoP key. The server **must** verify the DPoP proof for these tokens. A DPoP-bound token sent without a valid proof is a stolen or replayed token — reject it with 401.
 
 See [verify-jwt-server-side.md DPoP section](verify-jwt-server-side.md#step-4-dpop-verification-required-for-full-security) for complete implementation.
 

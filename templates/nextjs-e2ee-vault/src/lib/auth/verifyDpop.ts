@@ -3,8 +3,8 @@
  *
  * WHY THIS EXISTS
  * ---------------
- * `useDPoP: { mode: 'strict' }` makes TideCloak issue sender-constrained tokens: the access token
- * carries `cnf.jkt`, the thumbprint of a key the browser holds, and `secureFetch` sends a signed
+ * `dpopConfig: { mode: 'strict' }` (`useDPoP` before @tidecloak 0.14.46) makes TideCloak issue sender-constrained tokens: the access token
+ * carries `cnf.jkt`, the thumbprint of a key the browser holds, and the SDK's `fetch` (`secureFetch` before 0.14.46) sends a signed
  * `DPoP` proof alongside it.
  *
  * **None of that protects anything unless the RESOURCE SERVER verifies the proof.** If your API
@@ -129,7 +129,7 @@ export async function verifyDpop(
   // issues bound tokens, an unbound one is either a downgrade attempt or a misconfigured client.
   if (!jkt) {
     throw new DpopError(
-      "Access token has no cnf.jkt — it is not sender-constrained. Enable useDPoP on the client; " +
+      "Access token has no cnf.jkt — it is not sender-constrained. Enable dpopConfig on the client; " +
         "accepting it here would make DPoP optional, which is the same as not having it.",
     );
   }

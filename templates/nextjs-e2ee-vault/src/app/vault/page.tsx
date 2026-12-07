@@ -1,6 +1,7 @@
 "use client";
 
 import { useTideCloak } from "@tidecloak/nextjs";
+import { useTideAuth } from "@/lib/useTideAuth";
 import { useState, useEffect, useCallback } from "react";
 
 interface VaultEntry {
@@ -11,7 +12,8 @@ interface VaultEntry {
 }
 
 export default function VaultPage() {
-  const { authenticated, login, logout, getValueFromIdToken, token, doEncrypt, doDecrypt, isInitializing } =
+  const { login, logout } = useTideAuth();
+  const { authenticated, getValueFromIdToken, token, doEncrypt, doDecrypt, isInitializing, fetch: tideFetch } =
     useTideCloak();
 
   const [entries, setEntries] = useState<VaultEntry[]>([]);
@@ -25,8 +27,10 @@ export default function VaultPage() {
 
   const fetchEntries = useCallback(async () => {
     if (!token) return;
+    // The hook's fetch sees `Bearer <token>` and upgrades it to `DPoP <token>` plus a proof.
+    // A plain fetch sends a DPoP-bound token without a proof, and the server's proof check rejects it (401).
     try {
-      const res = await fetch("/api/vault", {
+      const res = await tideFetch("/api/vault", {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
@@ -36,7 +40,7 @@ export default function VaultPage() {
     } catch {
       setStatus("Failed to load vault entries.");
     }
-  }, [token]);
+  }, [token, tideFetch]);
 
   useEffect(() => {
     if (authenticated && token) {
@@ -74,7 +78,7 @@ export default function VaultPage() {
       const ciphertext = result[0];
 
       setStatus("Storing encrypted entry...");
-      const res = await fetch("/api/vault", {
+      const res = await tideFetch("/api/vault", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -122,7 +126,7 @@ export default function VaultPage() {
 
   const handleDelete = async (id: string) => {
     try {
-      const res = await fetch(`/api/vault?id=${id}`, {
+      const res = await tideFetch(`/api/vault?id=${id}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
       });

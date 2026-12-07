@@ -79,7 +79,7 @@ API_VERSION="${SKYCLOAK_API_VERSION:-2026-06-01.beta}"   # required on EVERY req
 TIDECLOAK_URL="${TIDECLOAK_URL:-http://localhost:8080}"
 PACK_VERSION="${TIDE_PACK_VERSION:-1.9.26}"
 TTL=900
-VERSION_FLOOR="0.14.17"   # VERIFIED floor. Below this: broken automation client / KEYGEN_FAILED.
+VERSION_FLOOR="0.14.46"   # MEASURED floor (2026-11-30). 0.14.17 is rejected by create; 0.14.20/0.14.41 fail licensing (KEYGEN_FAILED).
 
 say() { [ "${QUIET:-0}" = "1" ] || echo "$@" >&2; }
 
@@ -300,9 +300,13 @@ if [ "$NO_LIVE" = "0" ] && [ -n "${SKYCLOAK_API_KEY:-}" ]; then
       # `type` MUST be tidecloak. Skycloak's docs say identityPlatform:"TideCloak"; that field is
       # NOT schema-validated — accepted, ignored, and you get a plain Keycloak with no Tide
       # extensions. A cluster listed here as type=keycloak is that trap, already sprung.
-      _sup="$(curl -s -m 20 "$API/clusters/supported-versions?type=tidecloak" \
+      # Public-API version list. NOT /clusters/versions or /clusters/supported-versions: those are
+      # dashboard endpoints, and on api.skycloak.io /clusters/<x> takes a cluster ID (400 uuid).
+      # Response shape not yet measured; accept the likely ones.
+      _sup="$(curl -s -m 20 "$API/cluster-types/tidecloak/versions" \
                 -H "API-Key: $SKYCLOAK_API_KEY" -H "API-Version: $API_VERSION" 2>/dev/null \
-              | jq -c 'if type=="array" then . else (.tidecloak // []) end' 2>/dev/null || echo '[]')"
+              | jq -c '(if type=="array" then . else (.tidecloak // .versions // .supported_versions // .data // .items // []) end)
+                       | map(if type=="object" then .version else . end) | map(select(type=="string"))' 2>/dev/null || echo '[]')"
       SKY_JSON="$(printf '%s' "$_body" | jq -c --argjson sup "${_sup:-[]}" --arg floor "$VERSION_FLOOR" '
         (if type=="array" then . else (.clusters // .items // []) end) as $cl |
         {status:"ok", provenance:"live",

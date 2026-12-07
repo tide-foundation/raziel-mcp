@@ -52,7 +52,7 @@ The callbacks (`onAuthSuccess`, `onAuthError`, `onLogout`, `onReauthRequired`, `
 import { TideCloakContextProvider } from '@tidecloak/nextjs';
 
 <TideCloakContextProvider
-  config={{ ...tcConfig, useDPoP: { mode: 'strict', alg: 'ES256' } }}
+  config={{ ...tcConfig, dpopConfig: { mode: 'strict', alg: 'ES256' } }}
   onActionNotification={({ type, title, message }) => toast[type](message ?? title)}
 >
 ```
@@ -129,7 +129,7 @@ Make it feel like onboarding, not an error:
 
 ## Shared encryption: gate the UI on the policy
 
-Shared (Forseti) encryption does not work until an admin has signed the policy. If the app exposes a "share" mode before then, `IAMService.doEncrypt(data, policyBytes)` fails at runtime and looks like a bug.
+Shared (Forseti) encryption does not work until an admin has signed the policy. If the app exposes a "share" mode before then, `IAMService.tide.encrypt(data, policyBytes)` fails at runtime and looks like a bug.
 
 Check for the signed policy and render the feature as **not yet available**, with the admin action named. See the automation boundary in `setup-forseti-e2ee`.
 

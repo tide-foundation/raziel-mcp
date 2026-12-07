@@ -229,7 +229,7 @@ import tcConfig from '../data/tidecloak.json';
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <TideCloakProvider
-      config={{ ...tcConfig, useDPoP: { mode: 'strict', alg: 'ES256' } }}
+      config={{ ...tcConfig, dpopConfig: { mode: 'strict', alg: 'ES256' } }}
     >
       {children}
     </TideCloakProvider>
@@ -237,7 +237,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 }
 ```
 
-**DPoP** requires both server-side config (client attribute `"dpop.bound.access.tokens": "true"`) AND client-side config (`useDPoP` prop). Without `useDPoP`, `secureFetch` does not attach DPoP proofs and API calls fail with 401. See [add-auth-nextjs-fresh.md Step 4a](add-auth-nextjs-fresh.md#step-4a-provider-setup-app-router) for details.
+**DPoP** requires both server-side config (client attribute `"dpop.bound.access.tokens": "true"`) AND client-side config (`dpopConfig` inside the provider `config`; `useDPoP` before `@tidecloak` 0.14.46). Without `dpopConfig`, the SDK's `fetch` does not attach DPoP proofs and API calls fail with 401. See [add-auth-nextjs-fresh.md Step 4a](add-auth-nextjs-fresh.md#step-4a-provider-setup-app-router) for details.
 
 #### Pages Router
 
@@ -264,7 +264,7 @@ import tcConfig from '../data/tidecloak.json';
 export default function App({ Component, pageProps }) {
   return (
     <TideCloakProvider
-      config={{ ...tcConfig, useDPoP: { mode: 'strict', alg: 'ES256' } }}
+      config={{ ...tcConfig, dpopConfig: { mode: 'strict', alg: 'ES256' } }}
     >
       <Component {...pageProps} />
     </TideCloakProvider>
@@ -296,11 +296,13 @@ export function ProfileButton() {
 **After** (Tide):
 ```typescript
 import { useTideCloak } from '@tidecloak/nextjs';
+import { useTideAuth } from '@/lib/useTideAuth';
 
 export function ProfileButton() {
   // useTideCloak() has no `user` object. Read claims via getValueFromIdToken /
   // getValueFromToken (e.g. getValueFromIdToken('preferred_username')).
-  const { authenticated, login, logout } = useTideCloak();
+  const { authenticated } = useTideCloak();
+  const { login, logout } = useTideAuth();   // returns to /auth/redirect; see below
 
   if (!authenticated) {
     return <button onClick={login}>Login</button>;
@@ -309,6 +311,11 @@ export function ProfileButton() {
   return <button onClick={logout}>Logout</button>;
 }
 ```
+
+On `@tidecloak` 0.14.46 the hook's bare `login()`/`logout()` return to the **current page**, and a realm
+that allows only `/auth/redirect` rejects that with `Invalid parameter: redirect_uri`. `useTideAuth`
+passes `redirectUri` explicitly; copy it from `add-auth-nextjs-fresh` Step 6 (the templates ship it as
+`src/lib/useTideAuth.ts`). Up to 0.14.41 the bare calls defaulted to `/auth/redirect`.
 
 **Batch find-and-replace**:
 ```bash

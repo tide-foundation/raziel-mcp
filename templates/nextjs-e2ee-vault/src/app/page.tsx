@@ -1,10 +1,11 @@
 "use client";
 
 import { useTideCloak } from "@tidecloak/nextjs";
+import { useTideAuth } from "@/lib/useTideAuth";
 
 export default function HomePage() {
-  const { authenticated, getValueFromIdToken, login, logout, isInitializing } =
-    useTideCloak();
+  const { authenticated, getValueFromIdToken, isInitializing } = useTideCloak();
+  const { login, logout } = useTideAuth();
 
   if (isInitializing) {
     return <p>Loading...</p>;

@@ -130,7 +130,7 @@ A **PASS requires evidence too** — name the control you found and where. "No f
 grep -rn "Authorization.*Bearer" -i src/ server/ app/ api/
 grep -rni "dpop\|cnf\|jkt\|token_binding\|mtls" src/ server/   # absent => unbound bearer
 ls public/ | grep tide_dpop_auth.html              # required by I-12 when DPoP on
-grep -rn "useDPoP" src/                     # absent => not configured
+grep -rnE "dpopConfig|useDPoP" src/            # absent => not configured; the key must match the installed SDK (AP-97)
 
 # 2 — verification side, not just signing side
 grep -rn "Authority\s*=\|jwks_uri\|createRemoteJWKSet" src/ server/  # remote key fetch = SG-10
@@ -156,13 +156,13 @@ So: **"we resolve roles from our own database instead of the token" is a finding
 
 **DPoP is Tide best practice — its absence is a finding, full stop.** Do not treat "DPoP on vs off" as a configuration choice to note neutrally. Tide recommends DPoP always; unbound bearer tokens are not a supported configuration (I-12). If a Tide app is not using DPoP on both halves, that is a High finding (SG-03), whatever the SDK version happens to default to.
 
-**Check the SERVER asserts the binding, not just that the client sends proofs.** The highest-value DPoP finding is an app that enables `useDPoP` client-side and then never checks `cnf.jkt` server-side: it looks DPoP-protected and still accepts unbound tokens (SG-03). Grep for it — `grep -rn "cnf" lib/auth/ src/lib/auth/` — and treat a *commented-out* check as absent, which is exactly how the pack's own `withAuth` shipped. Conversely, an app that tries to `jwtVerify()` the `dpop` header while using `secureFetch` is broken in the other direction: Tide's proofs are not RFC 9449 compact JWS.
+**Check the SERVER asserts the binding, not just that the client sends proofs.** The highest-value DPoP finding is an app that enables `dpopConfig` client-side and then never checks `cnf.jkt` server-side: it looks DPoP-protected and still accepts unbound tokens (SG-03). Grep for it — `grep -rn "cnf" lib/auth/ src/lib/auth/` — and treat a *commented-out* check as absent, which is exactly how the pack's own `withAuth` shipped. Conversely, an app that tries to `jwtVerify()` the `dpop` header while using the SDK's `fetch` is broken in the other direction: Tide's proofs are not RFC 9449 compact JWS.
 
-**Verify it is actually enabled against the installed package, never assume the SDK did it.** The failure is silent — omitting `useDPoP` yields plain bearer tokens with no error. This is opt-in behaviour confirmed from 0.13.27 through 0.14.17 (`this.useDPoP` set only inside `if (initOptions.useDPoP)`, no `mode: 'strict'` default), so it holds for the current version, not just an old one. Note the asymmetry: the **server** side is ON by default (the realm template sets `dpop.bound.access.tokens: true`) while the **client** side is OFF by default — so a half-configured app fails login outright with `400 "DPoP proof is missing"` rather than silently downgrading. Client-side is four pieces, not one (provider `useDPoP`, `public/tide_dpop_auth.html`, the `/tide_dpop` rewrite, and that path's CSP ordered last) — see I-12 and T-26. Check both halves:
+**Verify it is actually enabled against the installed package, never assume the SDK did it.** The failure is silent — omitting `useDPoP` yields plain bearer tokens with no error. This is opt-in behaviour confirmed from 0.13.27 through 0.14.17 (`this.useDPoP` set only inside `if (initOptions.useDPoP)`, no `mode: 'strict'` default), so it holds for the current version, not just an old one. **0.14.46 renamed the key to `dpopConfig`** (still opt-in) and ignores `useDPoP` silently, so an app on 0.14.46 that sets `useDPoP` is unbound too (AP-97). Note the asymmetry: the **server** side is ON by default (the realm template sets `dpop.bound.access.tokens: true`) while the **client** side is OFF by default — so a half-configured app fails login outright with `400 "DPoP proof is missing"` rather than silently downgrading. Client-side is four pieces, not one (provider `dpopConfig`, `public/tide_dpop_auth.html`, the `/tide_dpop` rewrite, and that path's CSP ordered last) — see I-12 and T-26. Check both halves:
 
 ```bash
-grep -rn "useDPoP" src/                    # client: must be present, mode 'strict'
-grep -n "useDPoP" node_modules/@tidecloak/js/dist/cjs/lib/tidecloak.js
+grep -rn "dpopConfig" src/                    # client: must be present, mode 'strict'
+grep -rlq dpopConfig node_modules/@tidecloak/js/dist && echo dpopConfig || echo useDPoP   # the key the INSTALLED SDK reads
 grep -rn "dpop.bound.access.tokens\|cnf\|jkt" src/ server/   # server: proof verification
 ```
 

@@ -60,7 +60,7 @@ Do NOT use when:
 
 **Not used in the default self-encryption path**: Policy-governed encryption, Forseti contracts, VVK shared encryption, doken-based signing.
 
-**Shared encryption variant**: If the app needs Tide-native shared encryption (recipients decrypt ciphertext via `IAMService.doDecrypt` with policy bytes), use the built-in `RelationshipAttestation:1` contract as described in "Built-in contract" above: one admin-approved policy per room, nothing deployed. Do not write a custom contract for this. See `role-policy-matrix.md`.
+**Shared encryption variant**: If the app needs Tide-native shared encryption (recipients decrypt ciphertext via `IAMService.tide.decrypt` with policy bytes), use the built-in `RelationshipAttestation:1` contract as described in "Built-in contract" above: one admin-approved policy per room, nothing deployed. Do not write a custom contract for this. See `role-policy-matrix.md`.
 
 ---
 

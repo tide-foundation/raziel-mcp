@@ -17,11 +17,15 @@
 # `ErrInvalidClusterVersion` → `400 invalid cluster version`). A tag can exist on Docker Hub, be
 # the newest thing published, and still be un-provisionable because Skycloak has not added it.
 #
-# So the authority is SKYCLOAK'S OWN ENDPOINT:
-#   GET /clusters/supported-versions?type=tidecloak
-#   GET /clusters/versions                      → {"keycloak":[...],"tidecloak":[...]}
-# Both require the API key. (Older pack docs said "there is no versions endpoint." That was wrong,
-# and reaching for Docker Hub is what that error caused.)
+# So the authority is SKYCLOAK'S OWN PUBLIC ENDPOINT (API key required):
+#   GET /cluster-types/tidecloak/versions
+# VERIFIED by Skycloak's statement (2026-12-07), not yet MEASURED by the pack; the response shape is
+# not confirmed, so the parser below accepts the likely shapes and prints the raw body if none fit.
+#
+# NOT these two: `/clusters/versions` and `/clusters/supported-versions`. They are DASHBOARD
+# endpoints (app.skycloak.io/api/clusters/...), not public API. On api.skycloak.io, `/clusters/<x>`
+# takes a cluster ID, so both return `400 Invalid parameter: cluster_id` ("unmarshaling 'versions'
+# text as *uuid.UUID"). The pack named them from 2026-08 to 2026-12 and they never worked.
 #
 # Docker Hub is kept ONLY as a lag DIAGNOSTIC — "Skycloak's newest is N releases behind what Tide
 # published" is actionable (ask Skycloak to add the version). It is never used to pick a version,
@@ -37,17 +41,19 @@
 #      on this machine says `0.11.7` while production takes `0.14.17`. Query the running service.
 #      (AP-83 — a snapshot is not authoritative for a VERSION.)
 #
-# FLOOR: below 0.14.17 is excluded. VERIFIED — 0.13.13 ships a broken automation client (which also
-# breaks Skycloak's own /clusters/{id}/realms proxy) and 0.14.11 fails setUpTideRealm with 500
-# KEYGEN_FAILED. Those are not "older but fine"; they are unusable.
+# FLOOR: below 0.14.46 is excluded. MEASURED on hosted clusters (2026-11-30): 0.14.17 is no longer
+# accepted (`400 invalid cluster version`); 0.14.20 and 0.14.41 provision but `setUpTideRealm` on a
+# fresh realm fails with `TIDE-IDPEXT-VENDOR-KEYGEN_FAILED` (cluster log: `Midgard.FinalizeWallet:
+# --FAILED--:signature failed`, a licensing failure, not a key one); 0.14.46 licenses. Earlier:
+# 0.13.13 ships a broken automation client and 0.14.11 fails licensing. Accepted is not licensable.
 #
 # WHAT IT RETURNS: the NEWEST version Skycloak says it can provision. Not a pin, not a Docker tag.
 #
 # Usage:
-#   SKYCLOAK_API_KEY=... ./skycloak-latest-version.sh           # newest provisionable, e.g. 0.14.20
+#   SKYCLOAK_API_KEY=... ./skycloak-latest-version.sh           # newest provisionable, e.g. 0.14.46
 #   SKYCLOAK_API_KEY=... ./skycloak-latest-version.sh --check    # + report Docker Hub lag
 #   SKYCLOAK_API_KEY=... ./skycloak-latest-version.sh --list     # DIAGNOSTIC ONLY (see below)
-#                        ./skycloak-latest-version.sh --floor 0.14.19
+#                        ./skycloak-latest-version.sh --floor 0.14.46
 #
 # ⚠️ `--list` IS FOR INSPECTION, NOT FOR FALLING BACK.
 # Do not loop over it retrying the create on `400 invalid cluster version`. That pattern belonged to
@@ -68,7 +74,7 @@ set -uo pipefail
 API="${SKYCLOAK_API:-https://api.skycloak.io}"
 VER="${SKYCLOAK_API_VERSION:-2026-06-01.beta}"
 KEY="${SKYCLOAK_API_KEY:-}"
-FLOOR="${SKYCLOAK_VERSION_FLOOR:-0.14.17}"
+FLOOR="${SKYCLOAK_VERSION_FLOOR:-0.14.46}"
 REPO="${SKYCLOAK_IMAGE_REPO:-tideorg/tidecloak}"
 MODE="latest"
 
@@ -98,48 +104,33 @@ fi
 # --- Ask Skycloak what it will actually provision -----------------------------
 fetch() { curl -s -m 25 -w '\n%{http_code}' "$1" -H "API-Key: $KEY" -H "API-Version: $VER"; }
 
-raw="$(fetch "$API/clusters/supported-versions?type=tidecloak")"
+raw="$(fetch "$API/cluster-types/tidecloak/versions")"
 code="$(printf '%s' "$raw" | tail -1)"; body="$(printf '%s' "$raw" | sed '$d')"
-
-if [ "$code" != "200" ]; then
-  raw="$(fetch "$API/clusters/versions")"
-  code="$(printf '%s' "$raw" | tail -1)"; body="$(printf '%s' "$raw" | sed '$d')"
-fi
 
 case "$code" in
   200) : ;;
   401|403) die "Skycloak rejected the API key ($code). Re-mint with scripts/skycloak-mint-key.sh." ;;
-  400|404|405)
-    # MEASURED on prod 2026-08: BOTH discovery endpoints return
-    #   400 {"detail":"Invalid parameter: cluster_id"}
-    # because /clusters/{cluster_id} swallows the trailing path segment and tries to parse the word
-    # "versions" as a UUID. The endpoints exist in the Skycloak source but are unreachable in front
-    # of that route. (LEARNINGS-nightfabric-001 L-09.)
-    #
-    # Failing outright here would block provisioning entirely, so fall back to the VERIFIED FLOOR --
-    # loudly, on stderr, marked ASSUMED. What must NOT happen is a silent downgrade: never walk a
-    # version list downward on `400 invalid cluster version` to find something that sticks.
-    echo "WARNING: Skycloak version discovery is unavailable (HTTP $code)." >&2
-    echo "         Both /clusters/supported-versions and /clusters/versions currently 400 with" >&2
-    echo "         'Invalid parameter: cluster_id' — the /clusters/{id} route swallows the path." >&2
-    echo "         Falling back to the verified floor $FLOOR. This is ASSUMED-good, not discovered:" >&2
-    echo "         a newer version may well be available. Confirm with Skycloak, and if create" >&2
-    echo "         returns '400 invalid cluster version', ASK them rather than trying older tags." >&2
-    printf '%s\n' "$FLOOR"
-    exit 0
-    ;;
-  *) die "could not read supported versions from Skycloak (HTTP $code): $(printf '%s' "$body" | head -c 300)" ;;
+  *)
+    # No fallback. An earlier version of this script returned the floor here, marked ASSUMED, and
+    # the floor (0.14.17) was then rejected by create. A guessed version sends you debugging
+    # licensing instead of discovery. Stop and report.
+    die "could not read TideCloak versions from Skycloak: GET $API/cluster-types/tidecloak/versions -> HTTP $code
+  $(printf '%s' "$body" | head -c 300)
+  Do not guess a version and do not use /clusters/versions (a dashboard endpoint; on the public
+  API it 400s with 'Invalid parameter: cluster_id'). Report this to the user and ask Skycloak." ;;
 esac
 
-# The response is either a bare array, {"tidecloak":[...]}, or {"versions":[...]}. Accept all three.
+# Shape NOT MEASURED yet. Accept a bare array of strings, {"tidecloak"|"versions"|"supported_versions"|
+# "data"|"items": [...]}, and list items that are objects with a "version" field.
 SKY_VERSIONS="$(printf '%s' "$body" | python3 -c '
 import sys, json, re
 try: d = json.load(sys.stdin)
 except Exception: sys.exit(0)
 if isinstance(d, dict):
-    v = d.get("tidecloak") or d.get("versions") or d.get("supported_versions") or []
+    v = d.get("tidecloak") or d.get("versions") or d.get("supported_versions") or d.get("data") or d.get("items") or []
 else:
     v = d
+v = [x.get("version") if isinstance(x, dict) else x for x in v]
 print("\n".join(x for x in v if isinstance(x, str) and re.fullmatch(r"\d+\.\d+(\.\d+)?", x)))
 ')"
 [ -n "$SKY_VERSIONS" ] || die "Skycloak returned no usable tidecloak versions.

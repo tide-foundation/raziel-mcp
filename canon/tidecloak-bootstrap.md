@@ -668,7 +668,7 @@ Some TideCloak realm configurations produce JWTs with missing `kid` (Key ID) in 
 
 ### DPoP on Hosted Instances
 
-DPoP (`useDPoP: { mode: 'strict', alg: 'EdDSA' }`) may not be supported on all hosted TideCloak instances. Enabling DPoP on `login.dauth.me` caused 500 on the token endpoint. Do not enable DPoP unless confirmed supported by the hosting provider. Standard `secureFetch` without DPoP works for admin API calls when the token has a valid `kid`. VERIFIED.
+DPoP (`dpopConfig: { mode: 'strict', alg: 'EdDSA' }`; `useDPoP` before 0.14.46) may not be supported on all hosted TideCloak instances. Enabling DPoP on `login.dauth.me` caused 500 on the token endpoint. Do not enable DPoP unless confirmed supported by the hosting provider. Standard the SDK's `fetch` without DPoP works for admin API calls when the token has a valid `kid`. VERIFIED.
 
 ---
 

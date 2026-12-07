@@ -37,6 +37,13 @@ function scaffold(name, adapterPath) {
   return dir;
 }
 const edit = (file, fn) => writeFileSync(file, fn(readFileSync(file, "utf8")));
+// A stand-in for an installed @tidecloak/js: the doctor reads the installed code to learn its DPoP key.
+const fakeSdk = (dir, version, code) => {
+  const m = join(dir, "node_modules/@tidecloak/js");
+  mkdirSync(join(m, "dist"), { recursive: true });
+  writeFileSync(join(m, "package.json"), JSON.stringify({ name: "@tidecloak/js", version }, null, 2) + "\n");
+  writeFileSync(join(m, "dist/tidecloak.js"), code + "\n");
+};
 const listen = (handler) => new Promise((res) => { const s = createServer(handler); s.listen(0, "127.0.0.1", () => res(s)); });
 
 export async function run_() {
@@ -125,8 +132,17 @@ export async function run_() {
 
   // --- tide-doctor.sh: each fault is caught ---------------------------------------------------
   const faults = [
-    ["useDPoP passed as a JSX prop", (d) => edit(join(d, "src/app/providers.tsx"), (s) => s.replace(/config=\{\{[^\n]*\}\}/, 'config={tcConfig} useDPoP={{ mode: "strict" }}')), /passed as a JSX PROP/],
-    ["useDPoP missing altogether", (d) => edit(join(d, "src/app/providers.tsx"), (s) => s.replace(/config=\{\{[^\n]*\}\}/, "config={tcConfig}").replace(/useDPoP/g, "dpop")), /WARN\s+useDPoP is not set anywhere/, 0],
+    ["dpopConfig passed as a JSX prop", (d) => edit(join(d, "src/app/providers.tsx"), (s) => s.replace(/config=\{\{[^\n]*\}\}/, 'config={tcConfig} dpopConfig={{ mode: "strict" }}')), /passed as a JSX PROP/],
+    ["dpopConfig missing altogether", (d) => edit(join(d, "src/app/providers.tsx"), (s) => s.replace(/config=\{\{[^\n]*\}\}/, "config={tcConfig}").replace(/dpopConfig|useDPoP/g, "dpop")), /WARN\s+dpopConfig is not set anywhere/, 0],
+    // @tidecloak/js 0.14.46 reads dpopConfig and ignores useDPoP without an error (measured 2026-12-07).
+    ["the old useDPoP key on an SDK that reads dpopConfig", (d) => {
+      fakeSdk(d, "0.14.46", "if (initOptions.dpopConfig) { this.dpopConfig = initOptions.dpopConfig }");
+      edit(join(d, "src/app/providers.tsx"), (s) => s.replace("dpopConfig:", "useDPoP:"));
+    }, /sets 'useDPoP', but the installed @tidecloak\/js 0\.14\.46 reads 'dpopConfig'/],
+    ["a call the 0.14.46 SDK removed", (d) => {
+      fakeSdk(d, "0.14.46", "if (initOptions.dpopConfig) { this.dpopConfig = initOptions.dpopConfig }");
+      writeFileSync(join(d, "src/lib/legacy.ts"), "import { IAMService } from '@tidecloak/js';\nexport const go = () => IAMService.secureFetch('/api/x');\n");
+    }, /removed: \.\/src\/lib\/legacy\.ts/],
     ["a proxy given only the adapter", (d) => writeFileSync(join(d, "proxy.ts"), "import { createTideCloakProxy } from '@tidecloak/nextjs/server';\nimport tcConfig from './data/tidecloak.json';\nexport default createTideCloakProxy(tcConfig);\n"), /called with the adapter directly/],
     ["a proxy with no protectedRoutes", (d) => writeFileSync(join(d, "proxy.ts"), "import { createTideCloakProxy } from '@tidecloak/nextjs/server';\nexport const proxy = createTideCloakProxy({\n  config: cfg,\n});\n"), /declares no protectedRoutes/],
     ["frame-ancestors", (d) => edit(join(d, "next.config.ts"), (s) => s.replace("frame-src 'self' *", "frame-src 'self' *; frame-ancestors 'self'")), /sets frame-ancestors/],

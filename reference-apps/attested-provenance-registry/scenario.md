@@ -59,7 +59,7 @@ issuer?** Yes → this scenario. No → `policy-governed-signing`.
 ## Core Tide capabilities used
 
 1. **TideCloak OIDC authentication** — zero-knowledge login via threshold PRISM
-2. **DPoP token binding** — `dpop.bound.access.tokens` on the client, `useDPoP: { mode: 'strict', alg: 'ES256' }` in the provider
+2. **DPoP token binding** — `dpop.bound.access.tokens` on the client, `dpopConfig: { mode: 'strict', alg: 'ES256' }` in the provider
 3. **Doken** — carries the vuid and role claims the contract checks
 4. **Custom Forseti contract** — the enforcement point; built-in contracts **cannot** do this scenario
 5. **`Policy:1` auth flow** with a `BasicCustom<...>` model id

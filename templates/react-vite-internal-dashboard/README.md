@@ -9,7 +9,7 @@ Minimal React (Vite) project showing where Tide auth belongs in a client-side SP
 - Silent SSO file (`public/silent-check-sso.html`)
 - Adapter JSON placement (`public/tidecloak.json`)
 
-**Redirect handler**: The app uses `useAuthCallback()` in `App.tsx` to detect the OIDC callback (`?code=` in URL), process the token exchange, and redirect to the original page. The Vite dev server's SPA fallback ensures `/auth/redirect` serves `index.html` so the React app loads. For production on a static host, configure server-side rewrite rules or create `public/auth/redirect.html`. See `canon/redirect-handler.md`.
+**Redirect handler**: Login and logout return to `/auth/redirect` (`src/useTideAuth.ts` passes `redirectUri`; from `@tidecloak` 0.14.46 the default is the current page, which the realm does not allow). The provider processes the OIDC callback (`?code=`) while it initialises; `App.tsx` then leaves the callback path. 0.14.46 removed `useAuthCallback()`. The Vite dev server's SPA fallback ensures `/auth/redirect` serves `index.html` so the React app loads. For production on a static host, configure server-side rewrite rules or create `public/auth/redirect.html`. See `canon/redirect-handler.md`.
 
 ## What this template does NOT include
 

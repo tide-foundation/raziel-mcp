@@ -6,13 +6,15 @@ import { useEffect, useState } from "react";
 // Playbook: add-rbac-nextjs
 // hasRealmRole() is UI gating only. The API enforces the real check.
 export default function DashboardPage() {
-  const { hasRealmRole, token } = useTideCloak();
+  const { hasRealmRole, token, fetch: tideFetch } = useTideCloak();
   const [customers, setCustomers] = useState<any[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!token) return;
-    fetch("/api/customers", {
+    // The hook's fetch sees `Bearer <token>` and upgrades it to `DPoP <token>` plus a proof.
+    // A plain fetch sends a DPoP-bound token without a proof, and the server's proof check rejects it (401).
+    tideFetch("/api/customers", {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then((res) => {
@@ -21,7 +23,7 @@ export default function DashboardPage() {
       })
       .then((data) => setCustomers(data.customers))
       .catch((err) => setError(err.message));
-  }, [token]);
+  }, [token, tideFetch]);
 
   return (
     <div>

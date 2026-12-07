@@ -46,17 +46,18 @@ Do not guess when uncertain. Say so and cite the gap.
 - Use `createRemoteJWKSet` or fetch JWKS remotely. Use embedded `config.jwk` only. If `jwk` is missing, fix the adapter export — do not fall back to remote.
 - Generate local cryptographic keys for Tide operations.
 - Import `Models`, `PolicySignRequest`, or other policy/model helpers from `@tidecloak/nextjs`. That package is Next.js hooks/provider only. Use `@tideorg/js` for `Models` and `heimdall-tide` for `PolicySignRequest`. Importing from `@tidecloak/nextjs` returns `undefined` at runtime.
-- Call `createTideRequest()`, `requestTideOperatorApproval()`, or `executeSignRequest()` on `IAMService`. These live on `IAMService._tc` (TideCloak instance). Direct calls on `IAMService` throw `is not a function`.
+- Call `createTideRequest()`, `requestTideOperatorApproval()`, or `executeSignRequest()` on `IAMService`. These live on `IAMService.tide` (0.14.46) or `IAMService._tc` (≤ 0.14.41). Direct calls on `IAMService` throw `is not a function`.
 - Use named ESM imports from `@tidecloak/verify` — it is CJS. Use default import with defensive interop.
-- Pass `useDPoP` as a JSX prop on `TideCloakProvider` — it goes inside the config object: `config={{ ...tcConfig, useDPoP: { mode: 'strict', alg: 'ES256' } }}`. (session-002)
-- Call `IAMService.secureFetch` with a relative URL — it throws. Use absolute URLs with `window.location.origin`. (session-002)
-- Call `IAMService.secureFetch` without pre-setting `Authorization: Bearer <token>` — SDK only attaches DPoP proof when it detects an existing Bearer header to upgrade. Use `await IAMService.getToken()` for the managed token (async — must be awaited). (session-002, LEARNINGS-batch-005 L-07)
-- Use regular `fetch` with `Bearer` header when `useDPoP` is enabled — DPoP-bound tokens require `IAMService.secureFetch` which upgrades Bearer to DPoP scheme and attaches the proof.
+- Pass `dpopConfig` as a JSX prop on `TideCloakProvider` — it goes inside the config object: `config={{ ...tcConfig, dpopConfig: { mode: 'strict', alg: 'ES256' } }}`. (session-002)
+- Use the key `useDPoP` on `@tidecloak` 0.14.46 — it is ignored without an error; the key is `dpopConfig`. 0.14.41 and earlier read `useDPoP`. Pin js/react/nextjs to the same exact version. (AP-97)
+- On 0.14.41 and earlier, call `IAMService.secureFetch` with a relative URL — it throws. Use absolute URLs with `window.location.origin`. (session-002) 0.14.46's `fetch` accepts relative URLs.
+- Call the SDK's `fetch` (`secureFetch` before 0.14.46) without pre-setting `Authorization: Bearer <token>` — SDK only attaches DPoP proof when it detects an existing Bearer header to upgrade. Use `IAMService.getToken()` for the managed token (async up to 0.14.41 — must be awaited; synchronous on 0.14.46). (session-002, LEARNINGS-batch-005 L-07)
+- Use regular `fetch` with `Bearer` header when `dpopConfig` is enabled — DPoP-bound tokens require `IAMService.fetch` which upgrades Bearer to DPoP scheme and attaches the proof.
 - Implement custom password logic. Tide uses threshold PRISM.
 - Write plain-text role cookies, ad hoc auth helpers, or fake local auth.
 - Skip DPoP verification on protected APIs.
 - Present hidden UI as real authorization.
-- Rename `selfencrypt`/`selfdecrypt` to `encrypt`/`decrypt` to enable shared decryption. Role suffix does not change the encryption model. Self-encryption is identity-bound. Shared encryption requires `IAMService.doEncrypt(data, policyBytes)` with a Forseti contract. (AP-26)
+- Rename `selfencrypt`/`selfdecrypt` to `encrypt`/`decrypt` to enable shared decryption. Role suffix does not change the encryption model. Self-encryption is identity-bound. Shared encryption requires `IAMService.tide.encrypt(data, policyBytes)` (`IAMService.doEncrypt` before 0.14.46; the hook's `doEncrypt` works on both) with a Forseti contract. (AP-26)
 - Use master admin credentials (`admin`/`password`, `grant_type=password`, `admin-cli`) in generated app code. These are bootstrap-only — they belong in `scripts/init*.sh`, never in API routes or app code. Forward the logged-in user's token instead. (AP-41)
 
 ---
@@ -104,7 +105,7 @@ Every protected API must have layer 3. Layers 1 and 2 are optional UX.
 **Mandatory sharing gate**: If the user's request mentions sharing, recipients, other users decrypting, cross-user access, or any indication that someone other than the encrypting user should decrypt — use policy-governed VVK encryption (`setup-forseti-e2ee`). Do NOT start with self-encryption. Self-encryption is permanently user-bound and CANNOT be upgraded to shared encryption later. The SDK call path is fundamentally different.
 
 - **Only encrypting user decrypts?** Self-encryption. `doEncrypt`/`doDecrypt`. Roles: `_tide_{tag}.selfencrypt`/`.selfdecrypt`.
-- **Multiple users decrypt same ciphertext?** Policy-governed VVK. `IAMService.doEncrypt(data, policyBytes)`. Requires Forseti + policy signing. Route to `setup-forseti-e2ee`.
+- **Multiple users decrypt same ciphertext?** Policy-governed VVK. `IAMService.tide.encrypt(data, policyBytes)`. Requires Forseti + policy signing. Route to `setup-forseti-e2ee`.
 - **Self-encryption fails?** Fix roles/IGA/re-login. Do NOT rename roles. See T-13, AP-26.
 - **Policy commit fails?** Fix admin policy attachment. See T-14. Not a role issue.
 

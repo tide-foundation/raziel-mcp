@@ -61,14 +61,15 @@ The Reviewer is optional per-step but **mandatory before handing the app to the 
 - [ ] Was the init-script path used when available?
 
 ### Integration compliance
-- [ ] Is `useDPoP` inside the config object, not as a JSX prop? (AP-42, session-002)
+- [ ] Is `dpopConfig` inside the config object, not as a JSX prop? (AP-42, session-002)
+- [ ] Does the key match the installed SDK? `@tidecloak` 0.14.46 reads `dpopConfig` and silently ignores `useDPoP`; 0.14.41 and earlier the reverse. No `secureFetch`, `useAuthCallback` or `initIAM` on 0.14.46. (AP-97)
 - [ ] Does `next.config.ts` have `strictExportPresence = false`? (not `reexportExportsPresence`)
 - [ ] Does `next.config.ts` have the `@tidecloak/react` ESM alias? (AP-42)
 - [ ] Does `public/tide_dpop_auth.html` exist? (I-12, L-07)
 - [ ] Does the app treat `!authenticated` as logged out while `isInitializing` is still true? That flashes the sign-in screen at signed-in users on every load (AP-UX01). Also check `initError`, `isRefreshing`, `sessionExpired`, `isOffline` are handled — see `canon/ux-states.md`
 - [ ] Do missing-role failures name the up-to-120s propagation delay and offer re-login, rather than a generic "access denied" that blames the user (AP-UX03)?
 - [ ] Does the server **assert `cnf.jkt` is present** on every verified token (fail closed)? The realm issues DPoP-bound tokens by default, so a missing binding means a misconfigured client or a downgrade — an app that skips this accepts unbound bearer tokens while believing it is DPoP-protected. Note the pack's own `withAuth` shipped this check **commented out**, so look for it actively rather than assuming. (I-12, SG-03)
-- [ ] Does it correctly **NOT** re-verify the DPoP proof when the client uses `secureFetch`? Those proofs are Tide-specific, not RFC 9449 compact JWS — `jwtVerify()` on the `dpop` header throws `Invalid Compact JWS`. Proof re-verification is only for hand-rolled RFC 9449 clients.
+- [ ] Does it correctly **NOT** re-verify the DPoP proof when the client uses the SDK's `fetch`? Those proofs are Tide-specific, not RFC 9449 compact JWS — `jwtVerify()` on the `dpop` header throws `Invalid Compact JWS`. Proof re-verification is only for hand-rolled RFC 9449 clients.
 - [ ] Is `public/tide_dpop_auth.html` present and the **known-good copy** (`sha256sum` it: `9d7844b938f0a2565fa910d3d30e9b8797cbfd6e0b73d59d804169a089aea757`; it **must contain** `window.opener`)? A copy without `window.opener` is the stale page and fails the popup fallback with `TIDE-SWE-UNHANDLED` (AP-62). The enclave integrity-checks it — any edit fails login with an unexplained 500. (I-12, L-07)
 - [ ] Is it served by a `next.config` **rewrite** (`/tide_dpop/:path*` → `/tide_dpop_auth.html`), NOT a route handler? Route-handler responses get a Next-injected hash CSP that blocks the inline script. (I-12, LEARNINGS-batch-005 L-04)
 - [ ] Does `/tide_dpop/:path*` return `default-src 'self'; script-src 'unsafe-inline'` + `Allow-CSP-From: *`, with its rule ordered AFTER the generic `/:path*` rule so it is not overridden? (curl it to confirm)

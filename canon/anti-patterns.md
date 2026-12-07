@@ -112,7 +112,7 @@ const keyPair = await crypto.subtle.generateKey(
 **Correct approach**:
 ```typescript
 // ✅ CORRECT: Delegate to SDK/Fabric
-const ciphertext = await iam.doEncrypt([{ data: plaintext, tags: ['tag'] }]);
+const ciphertext = await iam.tide.encrypt([{ data: plaintext, tags: ['tag'] }]);
 const signature = await tc.executeSignRequest(signRequest);
 
 // Keys never exist locally; operations use Fabric threshold protocols
@@ -133,7 +133,7 @@ async function offlineDecrypt(ciphertext) {
   if (!navigator.onLine && cachedSessionKey) {
     return decryptLocally(ciphertext, cachedSessionKey);
   }
-  return iam.doDecrypt([{ encrypted: ciphertext, tags: ['tag'] }]);
+  return iam.tide.decrypt([{ encrypted: ciphertext, tags: ['tag'] }]);
 }
 ```
 
@@ -152,7 +152,7 @@ async function decrypt(ciphertext) {
   if (!navigator.onLine) {
     throw new Error('E2EE requires online Fabric access');
   }
-  return iam.doDecrypt([{ encrypted: ciphertext, tags: ['tag'] }]);
+  return iam.tide.decrypt([{ encrypted: ciphertext, tags: ['tag'] }]);
 }
 
 // Handle offline state at application level, not E2EE level
@@ -254,7 +254,7 @@ app.get('/api/protected', async (req, res) => {
 });
 ```
 
-**Note**: DPoP is not merely "supported" — it is **ENABLED and ENFORCED by default** in the TideCloak SDK (`useDPoP` defaults to `{ mode: 'strict' }`). Treat DPoP as on unless it has been explicitly disabled (`useDPoP: false`). Skipping server-side DPoP handling when the SDK default is in force will break every request. ES256 is the default algorithm; EdDSA also supported. **VERIFIED** (`tidecloak-js: packages/tidecloak-js/src/IAMService.js`).
+**Note**: DPoP is not merely "supported" — it is **ENABLED and ENFORCED by default** in the TideCloak SDK (`dpopConfig` defaults to `{ mode: 'strict' }`). Treat DPoP as on unless it has been explicitly disabled (`dpopConfig: false`). Skipping server-side DPoP handling when the SDK default is in force will break every request. ES256 is the default algorithm; EdDSA also supported. **VERIFIED** (`tidecloak-js: packages/tidecloak-js/src/IAMService.js`).
 
 **Related**: Invariants I-12, [Concepts](concepts.md#dpop-demonstration-of-proof-of-possession)
 
@@ -470,20 +470,20 @@ async function apiCall(endpoint, method = 'GET') {
   });
 }
 
-// Or use SDK's secureFetch — but it is NOT a drop-in fetch replacement.
-// secureFetch has three requirements:
-// 1. useDPoP must be in the config object (not as a JSX prop)
-// 2. URLs must be absolute (new URL() throws on relative paths)
-// 3. Authorization: Bearer <token> must be pre-set (SDK upgrades to DPoP scheme)
+// Or use the SDK's fetch (hook or IAMService; `secureFetch` before 0.14.46).
+// It is NOT a drop-in fetch replacement. Requirements:
+// 1. dpopConfig must be in the config object (not as a JSX prop; `useDPoP` before 0.14.46)
+// 2. Authorization: Bearer <token> must be pre-set (SDK upgrades to DPoP scheme)
+// 3. Up to 0.14.41 only: URLs must be absolute. 0.14.46 resolves relative URLs against document.baseURI.
 ```
 
-**Pitfall:** `useDPoP` as a JSX prop on `TideCloakProvider`. The provider only accepts `config` and `children`. `useDPoP` must be merged into the config object: `config={{ ...tcConfig, useDPoP: { mode: 'strict', alg: 'ES256' } }}`. VERIFIED (session-002).
+**Pitfall:** `dpopConfig` as a JSX prop on `TideCloakProvider`. The provider only accepts `config` and `children`. `dpopConfig` must be merged into the config object: `config={{ ...tcConfig, dpopConfig: { mode: 'strict', alg: 'ES256' } }}`. VERIFIED (session-002).
 
-**Pitfall:** `secureFetch('/api/vault')` — relative URL. The SDK calls `new URL(url)` internally, which throws `TypeError: Invalid URL` on relative paths. Always use absolute URLs: `secureFetch(\`\${window.location.origin}/api/vault\`)`. VERIFIED (session-002).
+**Pitfall (0.14.41 and earlier):** `secureFetch('/api/vault')` — relative URL. The SDK calls `new URL(url)` internally, which throws `TypeError: Invalid URL` on relative paths. Use absolute URLs: `secureFetch(\`\${window.location.origin}/api/vault\`)`. VERIFIED (session-002). 0.14.46's `fetch` resolves a relative URL against `document.baseURI`; an absolute URL still works on both.
 
-**Pitfall:** `secureFetch(url)` without pre-setting `Authorization: Bearer <token>`. The SDK only upgrades to DPoP scheme when it detects an existing Bearer token. Without it, the request is sent as plain fetch with no auth headers. VERIFIED (session-002).
+**Pitfall:** `tideFetch(url)` without pre-setting `Authorization: Bearer <token>`. The SDK only upgrades to DPoP scheme when it detects an existing Bearer token. Without it, the request is sent as plain fetch with no auth headers. VERIFIED (session-002).
 
-**Pitfall:** Using regular `fetch` with `Bearer` header when `useDPoP` IS configured. DPoP-bound tokens require DPoP proof headers. Sending a DPoP-bound token as `Bearer` causes TideCloak to reject the request.
+**Pitfall:** Using regular `fetch` with `Bearer` header when `dpopConfig` IS configured. DPoP-bound tokens require DPoP proof headers. Sending a DPoP-bound token as `Bearer` causes TideCloak to reject the request.
 
 **Recommended `appFetch` wrapper** for DPoP-enabled apps:
 ```typescript
@@ -493,7 +493,7 @@ import { IAMService } from '@tidecloak/js';
 export async function appFetch(path: string, init?: RequestInit): Promise<Response> {
   const url = `${window.location.origin}${path}`;
   const token = await IAMService.getToken();
-  return IAMService.secureFetch(url, {
+  return IAMService.fetch(url, {
     ...init,
     headers: {
       ...init?.headers,
@@ -503,7 +503,7 @@ export async function appFetch(path: string, init?: RequestInit): Promise<Respon
 }
 ```
 
-**Why this pattern**: `IAMService.secureFetch` detects the `Authorization: Bearer` header and upgrades it to `Authorization: DPoP <token>` while attaching the DPoP proof. Without the pre-set Bearer header, the SDK sends a plain fetch with no auth. Without the absolute URL, `new URL()` throws. This wrapper handles both requirements.
+**Why this pattern**: `IAMService.fetch` (0.14.46; `IAMService.secureFetch` before) detects the `Authorization: Bearer` header and upgrades it to `Authorization: DPoP <token>` while attaching the DPoP proof. Without the pre-set Bearer header, the SDK sends a plain fetch with no auth. The absolute URL is required up to 0.14.41 and harmless on 0.14.46. On 0.14.46 `IAMService.getToken()` is synchronous; `await` on it is harmless.
 
 **Related**: Invariants I-12, [Concepts](concepts.md#dpop-demonstration-of-proof-of-possession)
 
@@ -748,7 +748,7 @@ const isAdmin = jwt.realm_access.roles.includes('admin');
 
 if (canEncryptSSN) {
   // Allow SSN encryption only
-  await iam.doEncrypt([{ data: plaintext, tags: ['ssn'] }]);
+  await iam.tide.encrypt([{ data: plaintext, tags: ['ssn'] }]);
 }
 
 if (isAdmin) {
@@ -889,7 +889,7 @@ app.get('/api/records/:id', async (req, res) => {
 **Correct approach**:
 ```typescript
 // ✅ CORRECT: Decrypt only in the browser via SDK
-const plaintext = await iam.doDecrypt([{ encrypted: ciphertext, tags: ['medical'] }]);
+const plaintext = await iam.tide.decrypt([{ encrypted: ciphertext, tags: ['medical'] }]);
 // Plaintext never leaves the browser
 // Server stores and serves only ciphertext
 ```
@@ -909,12 +909,12 @@ only when the server is allowed to see the data; never sell it as E2EE.
 **What it looks like**:
 ```typescript
 // ❌ WRONG: No tag
-const encrypted = await iam.doEncrypt([{ data: plaintext, tags: [] }]);
+const encrypted = await iam.tide.encrypt([{ data: plaintext, tags: [] }]);
 
 // ❌ WRONG: Same tag for everything
-const encSSN = await iam.doEncrypt([{ data: ssn, tags: ['data'] }]);
-const encMedical = await iam.doEncrypt([{ data: medicalRecord, tags: ['data'] }]);
-const encNotes = await iam.doEncrypt([{ data: internalNotes, tags: ['data'] }]);
+const encSSN = await iam.tide.encrypt([{ data: ssn, tags: ['data'] }]);
+const encMedical = await iam.tide.encrypt([{ data: medicalRecord, tags: ['data'] }]);
+const encNotes = await iam.tide.encrypt([{ data: internalNotes, tags: ['data'] }]);
 ```
 
 **Why it's wrong**:
@@ -928,9 +928,9 @@ const encNotes = await iam.doEncrypt([{ data: internalNotes, tags: ['data'] }]);
 **Correct approach**:
 ```typescript
 // ✅ CORRECT: Meaningful tags per sensitivity level
-const encSSN = await iam.doEncrypt([{ data: ssn, tags: ['ssn'] }]);           // _tide_ssn.selfdecrypt
-const encMedical = await iam.doEncrypt([{ data: record, tags: ['medical'] }]); // _tide_medical.selfdecrypt
-const encNotes = await iam.doEncrypt([{ data: notes, tags: ['notes'] }]);      // _tide_notes.selfdecrypt
+const encSSN = await iam.tide.encrypt([{ data: ssn, tags: ['ssn'] }]);           // _tide_ssn.selfdecrypt
+const encMedical = await iam.tide.encrypt([{ data: record, tags: ['medical'] }]); // _tide_medical.selfdecrypt
+const encNotes = await iam.tide.encrypt([{ data: notes, tags: ['notes'] }]);      // _tide_notes.selfdecrypt
 // Each tag has separate encrypt/decrypt roles with different user assignments
 ```
 
@@ -944,11 +944,11 @@ const encNotes = await iam.doEncrypt([{ data: notes, tags: ['notes'] }]);      /
 ```typescript
 // ❌ WRONG: Encrypt with doEncrypt, expect other users to doDecrypt
 // User A encrypts
-const ciphertext = await iam.doEncrypt([{ data, tags: ['shared'] }]);
+const ciphertext = await iam.tide.encrypt([{ data, tags: ['shared'] }]);
 await api.saveSharedDoc(ciphertext);
 
 // User B tries to decrypt (FAILS even with _tide_shared.selfdecrypt role)
-const plaintext = await iam.doDecrypt([{ encrypted: ciphertext, tags: ['shared'] }]);
+const plaintext = await iam.tide.decrypt([{ encrypted: ciphertext, tags: ['shared'] }]);
 ```
 
 **Why it's wrong**:
@@ -961,7 +961,7 @@ const plaintext = await iam.doDecrypt([{ encrypted: ciphertext, tags: ['shared']
 **Correct approach**:
 ```typescript
 // ✅ CORRECT: Use policy-governed encryption for shared data
-const ciphertext = await iam.doEncrypt(data, signedPolicyBytes);
+const ciphertext = await iam.tide.encrypt(data, signedPolicyBytes);
 // VVK (organizational key) encrypts; Forseti contract controls who can decrypt
 // Any user whose role passes the contract's ValidateExecutor can decrypt
 ```
@@ -1023,13 +1023,13 @@ const ciphertext = await doEncrypt([{ data: secret, tags: ['vault'] }]);
 - The `doEncrypt`/`doDecrypt` calls on `useTideCloak()` always perform self-encryption regardless of the role suffix
 - Changing `selfencrypt` → `encrypt` in the role name does not switch the encryption model
 - Self-encryption binds ciphertext to the encrypting user's CVK. The role suffix is a naming convention; the SDK call path determines the encryption model.
-- To switch from self-encryption to shared encryption, you must change the SDK call to `IAMService.doEncrypt(data, signedPolicyBytes)`, deploy a Forseti contract, and sign a policy
+- To switch from self-encryption to shared encryption, you must change the SDK call to `IAMService.tide.encrypt(data, signedPolicyBytes)`, deploy a Forseti contract, and sign a policy
 
 **Consequence**: App appears to support shared access but does not. Other users still cannot decrypt. Data locked to creator. Silent failures.
 
 **Correct approach**:
 - For self-encryption (user-private data): keep `_tide_{tag}.selfencrypt` / `_tide_{tag}.selfdecrypt` and use `doEncrypt`/`doDecrypt` from `useTideCloak()`
-- For shared encryption: use generic voucher gates (e.g., `_tide_x.selfencrypt`/`_tide_x.selfdecrypt`), add a regular realm role for the Forseti contract (e.g., `shared-data-access`), deploy a Forseti contract, sign the policy, and call `IAMService.doEncrypt(data, signedPolicyBytes)`
+- For shared encryption: use generic voucher gates (e.g., `_tide_x.selfencrypt`/`_tide_x.selfdecrypt`), add a regular realm role for the Forseti contract (e.g., `shared-data-access`), deploy a Forseti contract, sign the policy, and call `IAMService.tide.encrypt(data, signedPolicyBytes)`
 - These are different SDK call paths and different bootstrap flows — not a role rename
 
 **Related**: AP-24, [Concepts](concepts.md#self-encryption-vs-policy-governed-vvk-encryption)
@@ -1097,7 +1097,7 @@ function LoginPage() {
 **Why it's wrong**:
 - `<Unauthenticated>` renders during initialization (user is not yet authenticated)
 - Child components get exposed before SDK is ready
-- Calling `login()` before `initIAM()` completes throws an error
+- Calling `login()` before init (`IAMService.init()`; `initIAM()` before 0.14.46) completes throws an error
 - The SDK exposes `isInitializing` (not `initialized`) to gate this
 
 **Consequence**: Runtime error. Login button crashes the app on click.
@@ -1679,6 +1679,7 @@ The org is `tideorg`, not `tidecloak`. And `tidecloak-dev` is the only image thi
 | AP-94 | **HIGH** | Low | **Hard** — login works perfectly; the gap only shows when someone abuses it |
 | AP-95 | Medium | **HIGH** | Medium — every request approves cleanly; backends then distrust each other or wait forever |
 | AP-96 | **CRITICAL** | **HIGH** | **Hard** — encryption round-trips; nothing shows the key is whole on the server |
+| AP-97 | **HIGH** | **HIGH** | Medium — no error; login fails with "DPoP proof is missing", or tokens are silently unbound |
 
 > AP-38 through AP-59 predate this table and are not classified here. Treat the omission as a known
 > gap in this section, not as an assessment of low severity.
@@ -1734,7 +1735,7 @@ The org is `tideorg`, not `tidecloak`. And `tidecloak-dev` is the only image thi
 ### If AP-22 detected (Server-side decryption)
 First decide whether the server may see this data (I-11 table). Do not assume.
 - **Promised end-to-end encrypted:**
-  1. Move all decryption to the browser via `iam.doDecrypt()`
+  1. Move all decryption to the browser via `iam.tide.decrypt()`
   2. Server stores and serves ciphertext only
   3. Verify no plaintext exists in server logs or responses
 - **The server must read it (server search, an agent, a report):** replace the server key with Asgard
@@ -1862,7 +1863,7 @@ VERIFIED (learning-batch-003, L-04).
 
 ---
 
-## AP-43: Re-Verifying DPoP Proofs on App API Routes When Using secureFetch
+## AP-43: Re-Verifying DPoP Proofs on App API Routes When Using the SDK's fetch (`secureFetch`)
 
 > ## ⚠️ THIS ENTRY WAS INVERTED AND IS NOW REVERSED — 2026-08-21
 >
@@ -1996,11 +1997,11 @@ const token = authHeader.substring(7);
 ```
 
 **Why it's wrong**:
-- When `useDPoP` is enabled, `IAMService.secureFetch` upgrades `Authorization: Bearer <token>` to `Authorization: DPoP <token>`
+- When `dpopConfig` is enabled, `IAMService.fetch` upgrades `Authorization: Bearer <token>` to `Authorization: DPoP <token>`
 - Server middleware that only checks for `Bearer` silently rejects all DPoP-upgraded requests with 401
 - The client sees the request "succeed" (no thrown error) but the API returns 401, so data operations fail
 
-**Consequence**: All API calls via `secureFetch` return 401 when DPoP is enabled. Data appears to save on the frontend but is silently rejected by the server.
+**Consequence**: All API calls via the SDK's `fetch` return 401 when DPoP is enabled. Data appears to save on the frontend but is silently rejected by the server.
 
 **Correct approach**:
 ```typescript
@@ -2075,7 +2076,7 @@ VERIFIED (LEARNINGS-batch-006, L-07).
 **What it looks like**:
 ```typescript
 // ❌ WRONG: Treat doEncrypt result as bytes
-const encrypted = await IAMService.doEncrypt([{ data: plaintext, tags: [tag] }]);
+const encrypted = await IAMService.tide.encrypt([{ data: plaintext, tags: [tag] }]);
 const bytes = new TextEncoder().encode(encrypted[0]);
 const stored = btoa(String.fromCharCode(...bytes));
 // Double-encoded → doDecrypt throws "RangeError: Index out of range"
@@ -2091,19 +2092,19 @@ const stored = btoa(String.fromCharCode(...bytes));
 **Correct approach**:
 ```typescript
 // ✅ CORRECT: Store the string directly
-const encrypted = await IAMService.doEncrypt([{ data: plaintext, tags: [tag] }]);
+const encrypted = await IAMService.tide.encrypt([{ data: plaintext, tags: [tag] }]);
 const ciphertext = String(encrypted[0]); // already base64
 // Store ciphertext as-is in database
 
 // ✅ CORRECT: Decrypt by passing the stored string back
-const decrypted = await IAMService.doDecrypt([{ encrypted: ciphertext, tags: [tag] }]);
+const decrypted = await IAMService.tide.decrypt([{ encrypted: ciphertext, tags: [tag] }]);
 ```
 
 **Type check**: `typeof encrypted[0] === "string"` must be true. If it's not a string, something is wrong.
 
-**`doDecrypt` return type caveat**: `IAMService.doDecrypt` may return `Uint8Array[]` instead of `string[]` for policy-governed decryption. The `useTideCloak()` convenience `doDecrypt` is typed as `string[]` but the underlying `IAMService` call may differ. Use defensive decoding:
+**`doDecrypt` return type caveat** (`IAMService.tide.decrypt` on 0.14.46, `IAMService.doDecrypt` before): it may return `Uint8Array[]` instead of `string[]` for policy-governed decryption. The `useTideCloak()` convenience `doDecrypt` is typed as `string[]` but the underlying `IAMService` call may differ. Use defensive decoding:
 ```typescript
-const result = await IAMService.doDecrypt([{ encrypted: ciphertext, tags: [tag] }]);
+const result = await IAMService.tide.decrypt([{ encrypted: ciphertext, tags: [tag] }]);
 const plaintext = result[0] instanceof Uint8Array
   ? new TextDecoder().decode(result[0])
   : String(result[0]);
@@ -2173,9 +2174,9 @@ VERIFIED (TIDE_LEARNINGS-001 L-15, L-23).
 
 ---
 
-## AP-52: Passing Destructured Config to initIAM
+## AP-52: Passing Destructured Config to IAMService.init (initIAM)
 
-Do not pass `{ url, realm, clientId }` to `initIAM()`. The SDK reads `config["auth-server-url"]`, `config.realm`, `config.resource`, `config.vendorId`, `config.homeOrkUrl`, and `config["client-origin-auth-" + origin]`. Pass the full adapter JSON object from `tidecloak.json`. VERIFIED (ripple-learnings L-07).
+Do not pass `{ url, realm, clientId }` to `IAMService.init()` (`initIAM()` before 0.14.46). 0.14.46's `init` maps `auth-server-url`, `realm` and `resource` itself, so the full adapter JSON is still the input. The SDK reads `config["auth-server-url"]`, `config.realm`, `config.resource`, `config.vendorId`, `config.homeOrkUrl`, and `config["client-origin-auth-" + origin]`. Pass the full adapter JSON object from `tidecloak.json`. VERIFIED (ripple-learnings L-07).
 
 ---
 
@@ -2225,17 +2226,19 @@ Related: AP-55 (storing raw signature instead of policy.toBytes()). AP-57 is the
 
 ---
 
-## AP-58: Using Static IAMService for secureFetch/getToken in React/Next.js Apps
+## AP-58: Using Static IAMService for fetch/getToken in React/Next.js Apps (≤ 0.14.41)
 
-Do not import `IAMService` from `@tidecloak/js` and call `IAMService.getToken()` or `IAMService.secureFetch()` when using `@tidecloak/nextjs`'s `TideCloakContextProvider`. The static `IAMService` class is not initialized by the React provider — its token and auth state are null.
+**Scope: 0.14.41 and earlier.** From 0.14.46 the provider initialises the `IAMService` singleton itself (`IAMService.init(resolvedConfig)`), so `IAMService.fetch` / `IAMService.getToken()` share the hook's session. The hook is still preferred: its `fetch` waits for init. VERIFIED (published `@tidecloak/react` 0.14.46, 2026-12-07).
+
+Up to 0.14.41: do not import `IAMService` from `@tidecloak/js` and call `IAMService.getToken()` or `IAMService.secureFetch()` when using `@tidecloak/nextjs`'s `TideCloakContextProvider`. The static `IAMService` class is not initialized by the React provider — its token and auth state are null.
 
 **Error when wrong**: 403 Forbidden on all TideCloak admin API calls, or null/invalid tokens.
 
 **Correct**:
 ```typescript
-const { secureFetch, getToken } = useTideCloak();
+const { fetch: tideFetch, getToken } = useTideCloak();
 // Pass to utility functions that need authenticated fetch
-initAdmin(secureFetch, getToken);
+initAdmin(tideFetch, getToken);
 ```
 
 **Wrong**:
@@ -2244,7 +2247,7 @@ import { IAMService } from '@tidecloak/js';
 const token = await IAMService.getToken();  // Returns null — not connected to React provider
 ```
 
-**Exception**: `(IAMService as any)._tc` works for ORK signing operations (doken, `createTideRequest`, `executeSignRequest`) because the React provider does initialize the internal `_tc` instance. But `IAMService.getToken()` and `IAMService.secureFetch()` do not route through the provider. VERIFIED (LEARNINGS-ratidefy-batch-001 L-20).
+**Exception (up to 0.14.41)**: `(IAMService as any)._tc` works for ORK signing operations (doken, `createTideRequest`, `executeSignRequest`) because the React provider does initialize the internal `_tc` instance. But `IAMService.getToken()` and `IAMService.secureFetch()` do not route through the provider. VERIFIED (LEARNINGS-ratidefy-batch-001 L-20). 0.14.46 removed `_tc`; use the public `IAMService.tide.createTideRequest` / `executeSignRequest`.
 
 ---
 
@@ -2640,19 +2643,19 @@ const contractSource = await fetch('/api/policy/contract').then(r => r.text());
 await fetch(`/api/actions/${id}/approval/tide`, { method: 'POST', body });
 ```
 
-**Correct** — thread `secureFetch` from the hook into the helpers rather than reaching for a static
+**Correct** — thread the SDK's `fetch` from the hook into the helpers rather than reaching for a static
 import:
 ```typescript
 export type SecureFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export async function contributeApproval(
   id: string, payloadB64: string,
-  IAMService: unknown, secureFetch: SecureFetch,   // <- passed in from the component
+  IAMService: unknown, tideFetch: SecureFetch,   // <- passed in from the component
 ) { /* ... */ }
 ```
 
 **Why this is easy to miss**: AP-58 already says "use the `useTideCloak()` hook, not static
-`IAMService.secureFetch`". A reader who threads `IAMService` correctly *feels compliant* while still
+`IAMService.fetch`". A reader who threads `IAMService` correctly *feels compliant* while still
 calling `fetch` for the app's own endpoints. **AP-58 is about where the session comes from; AP-73 is
 about which fetch you use at all.**
 
@@ -2661,7 +2664,11 @@ only once the realm is DPoP-enabled. VERIFIED (LEARNINGS-tidewater-001 L-03).
 
 ---
 
-## AP-74: Passing a Relative URL to `secureFetch`
+## AP-74: Passing a Relative URL to `secureFetch` (0.14.41 and earlier)
+
+**Scope.** This applies to `secureFetch` in `@tidecloak/js` 0.14.41 and earlier. 0.14.46 renamed it to
+`fetch` and resolves a relative URL against `document.baseURI` (VERIFIED, published 0.14.46 source,
+2026-12-07). An absolute URL works on both, so `absoluteUrl()` below stays safe.
 
 `secureFetch` is named and documented as a drop-in for `fetch`, and is one **in every respect except
 this**. There are **two** throw sites, both a bare `new URL()` with **no base**:
@@ -2703,7 +2710,7 @@ types either — the signature takes a `string`.
 export function absoluteUrl(path: string): string {
   return new URL(path, window.location.origin).href;
 }
-await secureFetch(absoluteUrl('/api/policy/contract'));
+await secureFetch(absoluteUrl('/api/policy/contract'));   // 0.14.46: tideFetch from the hook
 ```
 
 ### AP-73 and AP-74 together are a trap with no safe-looking exit
@@ -2713,13 +2720,13 @@ Relative paths are the normal way to call your own API, so both obvious choices 
 | What you write | What happens |
 |---|---|
 | `fetch('/api/x')` | silent **401** from the DPoP guard (AP-73) |
-| `secureFetch('/api/x')` | **TypeError** that sounds like a config problem (AP-74) |
-| `secureFetch(absoluteUrl('/api/x'))` | ✅ the only correct combination |
+| `secureFetch('/api/x')` (≤ 0.14.41) | **TypeError** that sounds like a config problem (AP-74) |
+| `secureFetch(absoluteUrl('/api/x'))` / 0.14.46 `tideFetch('/api/x')` | ✅ correct |
 
 **Neither failure points at the answer.** If you are wiring an app's own API through `secureFetch` —
 which is what the pack tells you to do — this is the single most likely first-run failure.
 
-Also required: `useDPoP` must be inside the **config object** (AP-52/AP-69 context), and
+Also required: `dpopConfig` must be inside the **config object** (AP-52/AP-69 context), and
 `Authorization: Bearer <token>` must be pre-set, since the SDK only upgrades to the DPoP scheme when it
 sees an existing Bearer token.
 
@@ -3150,16 +3157,20 @@ thing you fell back from was never authoritative.
 **The list has an endpoint. Earlier pack revisions claimed it didn't, and that claim caused the bug:**
 
 ```
-GET /clusters/supported-versions?type=tidecloak    → ["0.14.20", ...]
-GET /clusters/versions                             → {"keycloak":[...],"tidecloak":[...]}
+GET /cluster-types/tidecloak/versions              (public API, API key; shape not yet measured)
 ```
 
-Both require the API key. "There is no versions endpoint" was never verified — it was inferred from
+Not `/clusters/versions` or `/clusters/supported-versions`: the pack named those from 2026-08, and
+they are dashboard endpoints (`app.skycloak.io/api/clusters/...`). On `api.skycloak.io`,
+`/clusters/<x>` takes a cluster ID, so both 400 with `Invalid parameter: cluster_id`. VERIFIED by
+Skycloak's statement, 2026-12-07. The same lesson twice: a plausible endpoint read from source is not
+the public API. "There is no versions endpoint" was never verified — it was inferred from
 the endpoint not being in the public docs, and it sent the next author looking for a substitute.
 **An unverified negative is how a wrong source gets adopted.**
 
 **Do this:** ask Skycloak, sort numerically, take the newest, and create once —
-`templates/shared/skycloak-latest-version.sh`. The `0.14.17` floor never *selects* an older version;
+`templates/shared/skycloak-latest-version.sh`. If discovery fails, stop and report; never use the
+floor as a version. The floor (`0.14.46`, measured 2026-11-30) never *selects* an older version;
 it only refuses to return one, so that a catalogue topping out at a known-broken build is reported
 rather than provisioned. The newest eligible version is the newest version whenever the newest is at
 or above the floor. Docker Hub keeps exactly one legitimate use: `--check`
@@ -3765,3 +3776,50 @@ const plaintext = aesGcmDecrypt(key, row.iv, row.cipher, aad);
 
 **Related:** I-01, I-11, AP-22, `playbooks/protect-aspnet-core-asgard.md` Step 8/8b.
 
+
+## AP-97: The Old SDK Option Names on `@tidecloak` 0.14.46
+
+**Severity:** HIGH · **Likelihood:** HIGH · **Detectability:** Medium — nothing errors; login fails later, or tokens are silently unbound
+
+**What it looks like:** the app installs `@tidecloak/*` 0.14.46 (npm `latest` since 2026-11-19, or pulled
+in by a `^` range under an older pin) and still uses the 0.14.41 names:
+
+```tsx
+// WRONG on 0.14.46: the key is ignored without an error. DPoP is OFF.
+<TideCloakProvider config={{ ...tcConfig, useDPoP: { mode: "strict", alg: "ES256" } }}>
+```
+```ts
+// WRONG on 0.14.46: removed. TypeError at runtime, or a build error.
+await secureFetch("/api/x", { headers: { Authorization: `Bearer ${token}` } });
+import { useAuthCallback } from "@tidecloak/nextjs";
+await IAMService.initIAM(config);
+```
+
+**Why it is wrong:** 0.14.46 reads `dpopConfig`, not `useDPoP`. An unknown key in `config` is dropped
+quietly. On the pack's realm (`dpop.bound.access.tokens: true`) login then fails with
+`400 "DPoP proof is missing"`. On a realm that does not demand DPoP, the app gets plain bearer tokens,
+which replay if stolen (SG-03). The renamed functions fail louder, but agents "fix" the TypeError by
+dropping to plain `fetch`, which sends a bound token without a proof.
+
+**Correct:**
+```tsx
+<TideCloakProvider config={{ ...tcConfig, dpopConfig: { mode: "strict", alg: "ES256" } }}>
+```
+```ts
+const { fetch: tideFetch, token } = useTideCloak();
+await tideFetch("/api/x", { headers: { Authorization: `Bearer ${token}` } }); // upgraded to DPoP + proof
+```
+Pin `@tidecloak/js`, `@tidecloak/react` and `@tidecloak/nextjs` to the same exact version. For every
+other rename (redirect page, `redirectUri`, `IAMService.tide`, `getClaim`), use the table in
+`canon/framework-matrix.md` "SDK 0.14.46 Changed the Client API".
+
+**Verification:**
+- `grep -rlq dpopConfig node_modules/@tidecloak/js/dist && echo dpopConfig || echo useDPoP` names the key
+  the installed SDK reads. The app's provider `config` uses that key.
+- `tide_doctor` reports `PASS dpopConfig is set in the provider config` and no "removed" failure.
+- After login, the access token has `cnf.jkt` and `token_type` is `DPoP`.
+
+**Repair:** rename the key and the functions per the table. Do not widen the realm's redirect URIs
+to `<origin>/*` to get past the new login default; pass `redirectUri` instead (AP-94).
+
+**Related:** I-12, AP-42, AP-43, AP-94, `canon/framework-matrix.md`.

@@ -42,7 +42,7 @@ Set `access.token.claim`, `id.token.claim`, `userinfo.token.claim`, `introspecti
 reads.
 
 Client attribute `dpop.bound.access.tokens: "true"` is also required, paired with
-`useDPoP: { mode: 'strict', alg: 'ES256' }` in the provider config.
+`dpopConfig: { mode: 'strict', alg: 'ES256' }` in the provider config.
 
 ## The custom Forseti policy
 
